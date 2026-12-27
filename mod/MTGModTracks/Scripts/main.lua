@@ -360,6 +360,20 @@ end
 
 -- The original level's ground and dressing. Sky, lights, cameras, the start gate and the game's own
 -- objects stay.
+-- A list of an actor's components arrives as a Lua table or as an engine array.
+local function each_component(actor, class, fn)
+    local list = actor:K2_GetComponentsByClass(class)
+    local function visit(element)
+        local component = try(function() return element:get() end) or element
+        pcall(fn, component)
+    end
+    if type(list) == "table" then
+        for _, element in pairs(list) do visit(element) end
+    else
+        list:ForEach(function(_, element) visit(element) end)
+    end
+end
+
 local hidden_classes = { "^Landscape", "^StaticMeshActor$", "^InstancedFoliageActor$", "^BP_ISM", "^BP_SplineBased_Fences",
                          "^BP_OffTrack_PCG", "^BP_TextureBasedMainPCG", "^BP_Tent", "^BP_SM_van", "^BP_Pit",
                          "^NiagaraActor$", "^Actor$" }
@@ -378,9 +392,7 @@ local function hide_level(ours)
                         actor:SetActorHiddenInGame(true)
                         actor:SetActorEnableCollision(false)
                         count = count + 1
-                        actor:K2_GetComponentsByClass(primitive):ForEach(function(_, element)
-                            pcall(function() element:get():SetCollisionEnabled(0) end)
-                        end)
+                        each_component(actor, primitive, function(component) component:SetCollisionEnabled(0) end)
                     end
                 end)
                 break
@@ -404,51 +416,64 @@ end
 
 ---------------------------------------------------------------- F10: load the track
 
-local function describe_vector(v)
-    return try(function() return string.format("%.0f %.0f %.0f", v.X, v.Y, v.Z) end, "?")
-end
-
--- The bike is never moved: it runs on its own physics, and placing it from outside throws the rider
--- off. The track is built under it, and the start gate is brought to it instead.
-local function move_gate(anchor, yaw)
-    local gate = FindFirstOf("MTGStartingGate")
-    if not valid(gate) then
-        log("  this level has no start gate")
-        return
-    end
-    local from, facing = gate:K2_GetActorLocation(), gate:GetActorForwardVector()
-    log(string.format("  the gate was at %.0f %.0f %.0f facing %.2f %.2f", from.X, from.Y, from.Z, facing.X, facing.Y))
-    gate:SetActorEnableCollision(false) -- so that it cannot knock the rider over
-    local scene = StaticFindObject("/Script/Engine.SceneComponent")
-    gate:K2_GetComponentsByClass(scene):ForEach(function(_, element)
-        pcall(function() element:get():SetMobility(2) end) -- movable
+local function properties(struct)
+    local list = {}
+    pcall(function()
+        struct:ForEachProperty(function(property)
+            list[#list + 1] = { name = property:GetFName():ToString(), kind = property:GetClass():GetFName():ToString(),
+                                property = property }
+        end)
     end)
-    local to = { X = anchor.X + math.cos(yaw) * 200, Y = anchor.Y + math.sin(yaw) * 200, Z = anchor.Z }
-    log("  gate moved: " .. tostring(gate:K2_TeleportTo(to, { Pitch = 0, Yaw = math.deg(yaw), Roll = 0 })))
-    return gate
+    return list
 end
 
--- The names of the game's functions for putting a rider somewhere, for a later version to use.
-local function record_functions(object)
-    local class, seen = object:GetClass(), 0
-    while valid(class) and seen < 8 do
-        local name = class:GetFName():ToString()
-        if name == "Pawn" or name == "Controller" or name == "Actor" or name == "Object" then break end
-        class:ForEachFunction(function(fn)
-            local f = fn:GetFName():ToString()
-            local lower = f:lower()
-            for _, word in ipairs({ "reset", "respawn", "teleport", "restart", "spawn", "gate", "crash", "mount", "stance" }) do
-                if lower:find(word) then
-                    local inputs = {}
-                    pcall(function() fn:ForEachProperty(function(p) inputs[#inputs + 1] = p:GetFName():ToString() end) end)
-                    log("    " .. name .. "." .. f .. "(" .. table.concat(inputs, ", ") .. ")")
-                    break
+-- Every "session type" value the game state holds, with the path it was found at.
+local function session_types()
+    local found = {}
+    local function look(container, struct, path, depth)
+        for _, p in ipairs(properties(struct)) do
+            local at = path .. p.name
+            if p.kind == "StructProperty" and depth < 3 then
+                local inner = try(function() return p.property:GetStruct() end)
+                local value = try(function() return container[p.name] end)
+                if inner and value then look(value, inner, at .. ".", depth + 1) end
+            elseif p.kind == "EnumProperty" or p.kind == "ByteProperty" then
+                local enum = try(function() return p.property:GetEnum() end)
+                if enum and try(function() return enum:GetFullName():find("EMTGGameModeSessionType") end) then
+                    local name = try(function() return enum:GetNameByValue(container[p.name]):ToString() end)
+                    if name then found[#found + 1] = { path = at, name = name } end
                 end
             end
-        end)
-        class = class:GetSuperStruct()
+        end
+    end
+    local game_state = FindFirstOf("MTGGameStateRaceBase")
+    if not valid(game_state) then return found end
+    local class = try(function() return game_state:GetClass() end)
+    local seen = 0
+    while class and valid(class) and seen < 6 do
+        look(game_state, class, "", 0)
+        class = try(function() return class:GetSuperStruct() end)
         seen = seen + 1
     end
+    return found
+end
+
+-- Whether this is a race, which starts from the gate. "near" (the bike is by the gate) decides only
+-- when the game does not say.
+local function is_race(near)
+    local answer
+    for _, entry in ipairs(session_types()) do
+        log("    " .. entry.path .. " = " .. entry.name)
+        local current = entry.path:find("SessionInfo") and not entry.path:find("Completed") and not entry.path:find("Plan")
+        if current and not entry.name:find("Undefined") and not entry.name:find("Transition") then
+            answer = entry.name:find("RaceMotocross") ~= nil or entry.name:find("GateSelection") ~= nil
+        end
+    end
+    if answer == nil then
+        log("    the game does not say which session this is")
+        return near
+    end
+    return answer
 end
 
 local function load_custom_track()
@@ -471,6 +496,26 @@ local function load_custom_track()
 
     local at, forward = pawn:K2_GetActorLocation(), pawn:GetActorForwardVector()
     local anchor, yaw = { X = at.X, Y = at.Y, Z = at.Z - 75 }, math.atan(forward.Y, forward.X)
+    -- In a race the game has put the rider at its own start gate, so the track is built with its start
+    -- there and neither the gate nor the bike is moved. Otherwise the track starts under the bike.
+    local gate = FindFirstOf("MTGStartingGate")
+    local race = false
+    if valid(gate) then
+        step("asking which session this is", function()
+            local g, facing = gate:K2_GetActorLocation(), gate:GetActorForwardVector()
+            local near = (g.X - at.X) ^ 2 + (g.Y - at.Y) ^ 2 < 3000 ^ 2
+            log(string.format("  gate at %.0f %.0f %.0f facing %.2f %.2f, bike at %.0f %.0f %.0f facing %.2f %.2f",
+                g.X, g.Y, g.Z, facing.X, facing.Y, at.X, at.Y, at.Z, forward.X, forward.Y))
+            race = is_race(near)
+            if race then
+                anchor = { X = g.X, Y = g.Y, Z = near and at.Z - 75 or g.Z }
+                if not near then yaw = math.atan(facing.Y, facing.X) end
+            end
+            log(race and "  race: the track starts at the start gate" or "  not a race: the track starts at the bike")
+        end)
+    else
+        log("  this level has no start gate")
+    end
     local place = placement(track, anchor, yaw)
     local state = { address = address, track = track, place = place, anchor = anchor, yaw = yaw }
 
@@ -498,74 +543,17 @@ local function load_custom_track()
     end)
     step("hiding the original level", function() hide_level(ours) end)
 
-    step("bringing the start gate to the bike", function()
-        local gate = move_gate(anchor, yaw)
-        if gate then gate:SetActorHiddenInGame(false) end
-    end)
-    step("recording the bike's functions", function() record_functions(pawn) end)
-    step("recording the controller's functions", function() record_functions(controller) end)
-    log(string.format("track loaded in %.1f s", os.clock() - started))
-end
-
-on_key(Key.F10, "F10", load_custom_track)
-
----------------------------------------------------------------- F7: the race line and timing gates
-
-local function properties(struct)
-    local list = {}
-    pcall(function()
-        struct:ForEachProperty(function(property)
-            local entry = { name = property:GetFName():ToString(), kind = property:GetClass():GetFName():ToString(), property = property }
-            if entry.kind == "StructProperty" then entry.struct = try(function() return property:GetStruct() end) end
-            list[#list + 1] = entry
+    if valid(gate) then
+        step(race and "showing the start gate" or "putting the start gate away", function()
+            gate:SetActorHiddenInGame(not race)
+            if not race then gate:SetActorEnableCollision(false) end
         end)
-    end)
-    return list
+    end
+    log(string.format("track loaded in %.1f s", os.clock() - started))
+    return true
 end
 
-local function describe(value, entry, depth)
-    local kind = type(value)
-    if kind == "number" or kind == "boolean" then return tostring(value) end
-    if kind == "string" then return value end
-    if value == nil then return "nil" end
-    if entry and entry.kind == "StructProperty" and entry.struct and depth < 4 then
-        local parts = {}
-        for _, member in ipairs(properties(entry.struct)) do
-            parts[#parts + 1] = member.name .. "=" .. describe(try(function() return value[member.name] end), member, depth + 1)
-        end
-        return "{" .. table.concat(parts, ", ") .. "}"
-    end
-    return try(function() return value:ToString() end) or try(function() return value:GetFullName() end) or tostring(value)
-end
-
-local function record_gates(spline, label)
-    log("  timing gates " .. label)
-    local info = StaticFindObject("/Script/MotocrossTheGame.MTGTrackSplineGateInfo")
-    local fields = properties(info)
-    for _, name in ipairs({ "StartingSplineGates", "MainSplineGates" }) do
-        local gates = try(function() return spline[name] end)
-        if gates then
-            for _, which in ipairs({ "StartGate", "FinishGate" }) do
-                local parts = {}
-                for _, field in ipairs(fields) do
-                    log("    reading " .. name .. "." .. which .. "." .. field.name)
-                    parts[#parts + 1] = field.name .. "=" .. describe(try(function() return gates[which][field.name] end), field, 1)
-                end
-                log("    " .. name .. "." .. which .. ": " .. table.concat(parts, ", "))
-            end
-            pcall(function()
-                log("    " .. name .. " has " .. gates.SplitGates:GetArrayNum() .. " split gates")
-                gates.SplitGates:ForEach(function(index, element)
-                    local parts = {}
-                    for _, field in ipairs(fields) do
-                        parts[#parts + 1] = field.name .. "=" .. describe(try(function() return element:get()[field.name] end), field, 1)
-                    end
-                    log("      split " .. index .. ": " .. table.concat(parts, ", "))
-                end)
-            end)
-        end
-    end
-end
+---------------------------------------------------------------- the race line
 
 local function load_line(track)
     local text = read_file(track.folder .. "/line.txt")
@@ -615,17 +603,19 @@ local function replace_line()
         log("no race line in the track, or none in the level")
         return
     end
-    step("recording the level's timing gates", function() record_gates(spline, "before") end)
-
     local function change(main, left_border, right_border, source, closed, what)
         if #source < 2 then return end
         step("replacing the " .. what, function()
+            if not valid(spline[main]) then
+                log("  this level has no " .. what)
+                return
+            end
             local centre, left, right = spline_points(track, place, source, line.width, closed)
             log(string.format("  length before %.0f", spline[main]:GetSplineLength()))
             set_spline(spline[main], centre, closed)
             log(string.format("  length now %.0f", spline[main]:GetSplineLength()))
-            set_spline(spline[left_border], left, closed)
-            set_spline(spline[right_border], right, closed)
+            if valid(spline[left_border]) then set_spline(spline[left_border], left, closed) end
+            if valid(spline[right_border]) then set_spline(spline[right_border], right, closed) end
         end)
     end
     change("MainSpline", "MainSplineLeftBorder", "MainSplineRightBorder", line.lap, true, "lap line")
@@ -633,10 +623,11 @@ local function replace_line()
 
     step("recalculating the line's data", function() spline:CalculateMetadata() end)
     step("remaking the first lap line", function() spline:GenerateFirstLapSpline() end)
-    step("recording the timing gates again", function() record_gates(spline, "after") end)
 end
 
-on_key(Key.F7, "F7", replace_line)
+on_key(Key.F10, "F10", function()
+    if load_custom_track() then replace_line() end
+end)
 
 ---------------------------------------------------------------- F8, F9: other materials (F11 is the game's full screen)
 
