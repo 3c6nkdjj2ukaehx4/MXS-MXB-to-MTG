@@ -142,14 +142,14 @@ log(#tracks .. " tracks in " .. mods_folder)
 
 ---------------------------------------------------------------- the "Mods" category in the main menu
 
--- The menu is made of MTGMenuEntryData objects. A category (Motocross) leads to a track list, which
--- shows the rows of a data table. "Mods" is a copy of the Motocross category leading to a copy of its
--- track list, pointed at a table of our own.
+-- The menu is made of MTGMenuEntryData objects. An event category either leads to further entries
+-- (Motocross, then Original Tracks) or shows the rows of a data table straight away. "Mods" is the
+-- second kind: a copy of a track list, pointed at a table of our own.
 local menu = "/Game/Core/UI/Menu/_Datas/Events/"
-local lists = { -- the menu that holds the categories, its Motocross category, and that one's track list
-    { "Casual/DA_Casual_SingleRace", "Casual/Races/DA_Casual_Motocross", "Casual/Tracks/DA_Casual_OriginalTracks" },
-    { "Training/DA_Events_Training", "Training/Races/DA_Training_Motocross", "Training/Tracks/DA_Training_OriginalTracks" },
-    { "Private/DA_Events_Private", "Private/Races/DA_Private_Motocross", "Private/Tracks/DA_Private_OriginalTracks" },
+local lists = { -- the menu that holds the categories, and the track list to copy
+    { "Casual/DA_Casual_SingleRace", "Casual/Tracks/DA_Casual_OriginalTracks" },
+    { "Training/DA_Events_Training", "Training/Tracks/DA_Training_OriginalTracks" },
+    { "Private/DA_Events_Private", "Private/Tracks/DA_Private_OriginalTracks" },
 }
 local table_path = "/Game/Core/StaticData/Track/DataTables/DT_Tracks_OriginalTracks.DT_Tracks_OriginalTracks"
 local source_row = "swedishmidsummercarnage" -- the level a mod track is built in
@@ -202,23 +202,18 @@ local function set_array(owner, field, values)
     assert(owner[field]:GetArrayNum() == #values, "the menu list could not be changed")
 end
 
-local function add_category(parent_path, category_path, list_path)
-    local parent, category, list = asset(parent_path), asset(category_path), asset(list_path)
-    if not (parent and category and list) then return end
+local function add_category(parent_path, list_path)
+    local parent, list = asset(parent_path), asset(list_path)
+    if not (parent and list) then return end
     local entries = array_list(parent.LinkedDataAssets)
     for _, entry in ipairs(entries) do
         if valid(entry) and entry:GetFullName():find("DA_Mods") then return end
     end
 
-    local our_list = copy_of(list, "DA_Mods_Tracks")
-    our_list.EntryId = FName("ModTracks")
-    our_list.PrimaryLabel = FText("Mod Tracks")
-    our_list.LinkedDataTable = new_track_table()
-
-    local ours = copy_of(category, "DA_Mods")
+    local ours = copy_of(list, "DA_Mods")
     ours.EntryId = FName("Mods")
     ours.PrimaryLabel = FText("Mods")
-    set_array(ours, "LinkedDataAssets", { our_list })
+    ours.LinkedDataTable = new_track_table()
 
     entries[#entries + 1] = ours
     set_array(parent, "LinkedDataAssets", entries)
@@ -231,7 +226,7 @@ if #tracks > 0 then
     -- lookups by path, not searches, so they are harmless while something is loading.
     LoopInGameThreadWithDelay(2000, function()
         for _, paths in ipairs(lists) do
-            local ok, problem = pcall(add_category, paths[1], paths[2], paths[3])
+            local ok, problem = pcall(add_category, paths[1], paths[2])
             if not ok and not problems[tostring(problem)] then
                 problems[tostring(problem)] = true
                 log("menu error: " .. tostring(problem))
