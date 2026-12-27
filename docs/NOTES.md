@@ -13,8 +13,18 @@ From its executable and UE4SS's log (the running game reports Unreal Engine 5.8)
   built while the game runs.
 - Easy Anti-Cheat through Epic Online Services; the game logs when it was not started through it.
 
+## Seen in the running game
+
+- `DT_Tracks_OriginalTracks` (6 rows) and `DT_Tracks_FreerideTracks` (1) under `/Game/Core/StaticData/Track/DataTables`.
+  Row: `Slug, Map, TrackTitle, country, Location, Description, FlagTexture, Latitude, Longitude, Surface,
+  Category, Availability, Circuits, LoadingScreenTextures`.
+- A track is a level with sub-levels `...Gameplay`, `...Props`, `...PCG`, `...Lighting`, `...VFX`. The ground is
+  a Landscape (256 components); the race line a `BP_TrackSpline_C` in Gameplay; a 22-slot starting gate;
+  Ultra Dynamic Sky and Weather.
+- UE4SS needs `signatures/FName_Constructor.lua`. Searching all objects while a level loads crashed the game.
+
 ## Open questions
 
-- Is the ground an Unreal Landscape, and can it be hidden and replaced by a built mesh?
-- Does the bike physics work on an ordinary mesh, and how does it decide the surface type?
-- Can a row added to `TrackMapDataTable` at run time be selected in the menu?
+- Does a row added at run time show in the menu and load?
+- Does the bike ride on a `ProceduralMeshComponent`, and what surface does the physics assume on it?
+- Can the Landscape be hidden and its collision removed?
