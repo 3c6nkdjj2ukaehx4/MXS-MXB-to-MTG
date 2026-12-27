@@ -392,9 +392,17 @@ local function find_materials(input, preferred)
     return found
 end
 
+-- A borrowed material brings its own surface-detail maps (a leaf's veins, a sign's relief), which show
+-- through on another picture. They are replaced by a flat one.
+local flat_detail
+local detail_inputs = { "NRM", "N", "NAO" }
+
 local function painted(mesh, section, material, input, picture)
     local instance = mesh:CreateDynamicMaterialInstance(section, material, FName("None"))
     instance:SetTextureParameterValue(FName(input), picture)
+    if flat_detail then
+        for _, name in ipairs(detail_inputs) do instance:SetTextureParameterValue(FName(name), flat_detail) end
+    end
     return instance
 end
 
@@ -453,8 +461,15 @@ local function build_ground(track, world, place)
                 for col = 0, col1 - col0 - 1 do
                     local a = row * width + col
                     local b, c, d = a + width, a + 1, a + width + 1
-                    triangles[t + 1], triangles[t + 2], triangles[t + 3] = a, b, c
-                    triangles[t + 4], triangles[t + 5], triangles[t + 6] = c, b, d
+                    local i, j = col0 + col, row0 + row
+                    if math.abs(ground_height(track, i, j) - ground_height(track, i + 1, j + 1))
+                        < math.abs(ground_height(track, i + 1, j) - ground_height(track, i, j + 1)) then
+                        triangles[t + 1], triangles[t + 2], triangles[t + 3] = a, b, d
+                        triangles[t + 4], triangles[t + 5], triangles[t + 6] = a, d, c
+                    else
+                        triangles[t + 1], triangles[t + 2], triangles[t + 3] = a, b, c
+                        triangles[t + 4], triangles[t + 5], triangles[t + 6] = c, b, d
+                    end
                     t = t + 6
                 end
             end
@@ -668,6 +683,10 @@ local function load_custom_track()
         cutout.list = find_materials(cutout.input, { "broadleaf_leaves", "birch_leaves", "grass_02", "tussocks", "ferns" })
         opaque.chosen, cutout.chosen = 1, 1
         log(string.format("  %d solid and %d see-through materials", #opaque.list, #cutout.list))
+    end)
+    step("loading the flat detail map", function()
+        flat_detail = import_picture(world, here .. "/Scripts/flat_normal.png")
+        assert(flat_detail, "it did not load")
     end)
     step("painting the ground", function()
         state.ground_picture = import_picture(world, track.folder .. "/ground.png")

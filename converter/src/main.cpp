@@ -56,15 +56,30 @@ void resample(Ground& out, double sizeX, double sizeY, int sourceWidth, int sour
     out.size = std::max(sizeX, sizeY);
     out.samples = std::min(MAX_SAMPLES, std::max(sourceWidth, sourceHeight));
     out.heights.resize(static_cast<size_t>(out.samples) * out.samples);
+    // A source grid finer than ours is averaged over each new cell. Picking single points out of it
+    // instead keeps every other wrinkle at full height, which rides and looks rough.
+    const double stepX = out.size / (out.samples - 1) / sizeX * (sourceWidth - 1); // source cells per cell
+    const double stepY = out.size / (out.samples - 1) / sizeY * (sourceHeight - 1);
+    auto at = [&](double x, double y) {
+        x = std::clamp(x, 0.0, sourceWidth - 1.0);
+        y = std::clamp(y, 0.0, sourceHeight - 1.0);
+        const int x0 = static_cast<int>(x), y0 = static_cast<int>(y);
+        const int x1 = std::min(x0 + 1, sourceWidth - 1), y1 = std::min(y0 + 1, sourceHeight - 1);
+        const double tx = x - x0, ty = y - y0;
+        return (height(x0, y0) * (1 - tx) + height(x1, y0) * tx) * (1 - ty) + (height(x0, y1) * (1 - tx) + height(x1, y1) * tx) * ty;
+    };
+    const int reachX = stepX > 1.001 ? static_cast<int>(std::ceil(stepX)) - 1 : 0;
+    const int reachY = stepY > 1.001 ? static_cast<int>(std::ceil(stepY)) - 1 : 0;
     for (int row = 0; row < out.samples; ++row)
         for (int col = 0; col < out.samples; ++col) {
-            const double x = std::clamp(out.size * col / (out.samples - 1) / sizeX * (sourceWidth - 1), 0.0, sourceWidth - 1.0);
-            const double y = std::clamp(out.size * row / (out.samples - 1) / sizeY * (sourceHeight - 1), 0.0, sourceHeight - 1.0);
-            const int x0 = static_cast<int>(x), y0 = static_cast<int>(y);
-            const int x1 = std::min(x0 + 1, sourceWidth - 1), y1 = std::min(y0 + 1, sourceHeight - 1);
-            const double tx = x - x0, ty = y - y0;
-            out.heights[static_cast<size_t>(row) * out.samples + col] = static_cast<float>(
-                (height(x0, y0) * (1 - tx) + height(x1, y0) * tx) * (1 - ty) + (height(x0, y1) * (1 - tx) + height(x1, y1) * tx) * ty);
+            double sum = 0, total = 0;
+            for (int dy = -reachY; dy <= reachY; ++dy)
+                for (int dx = -reachX; dx <= reachX; ++dx) {
+                    const double weight = (reachX + 1 - std::abs(dx)) * (reachY + 1 - std::abs(dy));
+                    sum += weight * at(col * stepX + dx, row * stepY + dy);
+                    total += weight;
+                }
+            out.heights[static_cast<size_t>(row) * out.samples + col] = static_cast<float>(sum / total);
         }
 }
 
