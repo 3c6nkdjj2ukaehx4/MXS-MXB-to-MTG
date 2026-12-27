@@ -633,10 +633,47 @@ local hidden_classes = { "^Landscape", "^StaticMeshActor$", "^InstancedFoliageAc
                          "^BP_OffTrack_PCG", "^BP_TextureBasedMainPCG", "^BP_Tent", "^BP_SM_van", "^BP_Pit",
                          "^NiagaraActor$", "^Actor$" }
 
+-- Parts of the level that are only decoration are unloaded outright, and loose scenery is destroyed,
+-- so that none of it costs frame rate. They come back the next time the level is loaded. The gameplay
+-- and lighting parts stay.
+local decoration_levels = { "Props$", "PCG$", "VFX$" }
+local scenery = { "^Landscape", "^StaticMeshActor$", "^InstancedFoliageActor$", "^BP_ISM", "^BP_SplineBased_Fences",
+                  "^BP_OffTrack_PCG", "^BP_TextureBasedMainPCG", "^BP_Tent", "^BP_SM_van", "^NiagaraActor$" }
+
+local function unload_decoration()
+    local count = 0
+    for _, streaming in ipairs(FindAllOf("LevelStreaming") or {}) do
+        local name = try(function() return streaming:GetWorldAssetPackageFName():ToString() end)
+        for _, pattern in ipairs(decoration_levels) do
+            if name and name:find(pattern) then
+                log("  unloading " .. name)
+                pcall(function() streaming:SetShouldBeVisible(false) end)
+                pcall(function() streaming:SetShouldBeLoaded(false) end)
+                pcall(function() streaming:SetIsRequestingUnloadAndRemoval(true) end)
+                count = count + 1
+                break
+            end
+        end
+    end
+    log("  unloaded " .. count .. " parts of the level")
+end
+
 local function hide_level(ours)
     local keep = {}
     for _, actor in ipairs(ours) do keep[actor:GetFullName()] = true end
     local primitive = StaticFindObject("/Script/Engine.PrimitiveComponent")
+    -- The original ground's collision pieces stay solid when merely switched off, so they are removed.
+    -- They come back the next time the level is loaded.
+    local removed = 0
+    for _, component in ipairs(FindAllOf("LandscapeHeightfieldCollisionComponent") or {}) do
+        if pcall(function()
+                component:SetCollisionEnabled(0)
+                component:K2_DestroyComponent(component)
+            end) then
+            removed = removed + 1
+        end
+    end
+    log("  removed " .. removed .. " pieces of the original ground's collision")
     local count = 0
     for _, actor in ipairs(FindAllOf("Actor") or {}) do
         local class = try(function() return actor:GetClass():GetFName():ToString() end, "")
@@ -644,6 +681,13 @@ local function hide_level(ours)
             if class:find(pattern) then
                 pcall(function()
                     if not keep[actor:GetFullName()] then
+                        for _, kind in ipairs(scenery) do
+                            if class:find(kind) then
+                                actor:K2_DestroyActor()
+                                count = count + 1
+                                return
+                            end
+                        end
                         actor:SetActorHiddenInGame(true)
                         actor:SetActorEnableCollision(false)
                         count = count + 1
@@ -659,19 +703,7 @@ local function hide_level(ours)
             end
         end
     end
-    log("  hidden " .. count .. " actors of the original level")
-    -- The original ground's collision pieces stay solid when merely switched off, so they are removed.
-    -- They come back the next time the level is loaded.
-    local removed = 0
-    for _, component in ipairs(FindAllOf("LandscapeHeightfieldCollisionComponent") or {}) do
-        if pcall(function()
-                component:SetCollisionEnabled(0)
-                component:K2_DestroyComponent(component)
-            end) then
-            removed = removed + 1
-        end
-    end
-    log("  removed " .. removed .. " pieces of the original ground's collision")
+    log("  removed or hid " .. count .. " actors of the original level")
 end
 
 ---------------------------------------------------------------- F10: load the track
@@ -782,7 +814,8 @@ local function load_custom_track()
         if actor then ours[#ours + 1] = actor end
         state.cutouts = cutouts
     end)
-    step("hiding the original level", function() hide_level(ours) end)
+    step("removing the original track", function() hide_level(ours) end)
+    step("unloading its decoration", unload_decoration)
 
     if valid(gate) then
         step(race and "showing the start gate" or "putting the start gate away", function()
@@ -803,7 +836,73 @@ local function load_line(track)
     for key, x, y in text:gmatch("(%a+) (%-?[%d%.]+) (%-?[%d%.]+)") do
         if line[key] then line[key][#line[key] + 1] = { x = tonumber(x), y = tonumber(y) } end
     end
+    line.splits = {}
+    for part in text:gmatch("splitat (%S+)") do line.splits[#line.splits + 1] = tonumber(part) end
     return line
+end
+
+-- Where the level's split gates go on the new lap, as parts of the lap: the source track's own splits,
+-- and the rest of the level's gates spread evenly through the gaps between them.
+local function split_places(sources, count)
+    local marks = { 0, 1 }
+    table.sort(sources)
+    for _, part in ipairs(sources) do
+        if #marks - 2 < count and part > 0.02 and part < 0.98 then table.insert(marks, #marks, part) end
+    end
+    local extra, spare = {}, count - (#marks - 2)
+    for i = 1, #marks - 1 do extra[i] = 0 end
+    for _ = 1, spare do
+        local best, size = 1, 0
+        for i = 1, #marks - 1 do
+            local piece = (marks[i + 1] - marks[i]) / (extra[i] + 1)
+            if piece > size then best, size = i, piece end
+        end
+        extra[best] = extra[best] + 1
+    end
+    local places = {}
+    for i = 1, #marks - 1 do
+        for k = 1, extra[i] do places[#places + 1] = marks[i] + (marks[i + 1] - marks[i]) * k / (extra[i] + 1) end
+        if i < #marks - 1 then places[#places + 1] = marks[i + 1] end
+    end
+    return places
+end
+
+-- The spline's input key (point number, with the fraction of the way to the next) at a part of the lap.
+local function input_key(points, part)
+    local lengths, total = {}, 0
+    for i, p in ipairs(points) do
+        local q = points[i % #points + 1]
+        lengths[i] = math.sqrt((q.x - p.x) ^ 2 + (q.y - p.y) ^ 2)
+        total = total + lengths[i]
+    end
+    local remaining = part * total
+    for i, length in ipairs(lengths) do
+        if remaining <= length and length > 0 then return i - 1 + remaining / length end
+        remaining = remaining - length
+    end
+    return #points - 1
+end
+
+-- The level keeps its gates as distances (metres) along its own line; they are moved onto the new one.
+local function set_timing_gates(spline, line)
+    local gates = spline.MainSplineGates.SplitGates
+    local places = split_places(line.splits, gates:GetArrayNum())
+    local length = spline.MainSpline:GetSplineLength() / 100
+    log(string.format("  lap %.0f m, %d split gates, %d from the track itself", length, #places, #line.splits))
+    gates:ForEach(function(index, element)
+        local gate, part = element:get(), places[index]
+        if part then
+            gate.SplineInputKey = input_key(line.lap, part)
+            gate.SplineDistance = part * length
+        end
+    end)
+end
+
+local function log_timing_gates(spline)
+    spline.MainSplineGates.SplitGates:ForEach(function(index, element)
+        local gate = element:get()
+        log(string.format("  split %d at %.0f m (point %.1f)", index, gate.SplineDistance, gate.SplineInputKey))
+    end)
 end
 
 local function set_spline(component, points, closed)
@@ -862,8 +961,10 @@ local function replace_line()
     change("MainSpline", "MainSplineLeftBorder", "MainSplineRightBorder", line.lap, true, "lap line")
     change("StartingSpline", "StartingSplineLeftBorder", "StartingSplineRightBorder", line.start, false, "start line")
 
+    step("moving the timing gates", function() set_timing_gates(spline, line) end)
     step("recalculating the line's data", function() spline:CalculateMetadata() end)
     step("remaking the first lap line", function() spline:GenerateFirstLapSpline() end)
+    step("checking the timing gates", function() log_timing_gates(spline) end)
 end
 
 local function build_everything()

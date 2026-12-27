@@ -38,6 +38,7 @@ struct Ground {
     Image picture;                   // seen from above, covering the same square
     std::vector<Vec2> lap, start;    // the race line, x east and y south: the lap from the finish line, and the way there from the gate
     double width = 1000;             // of the track at the finish line
+    std::vector<double> splits;      // where the source times a lap, as parts of the lap from the finish line
 };
 
 // Heights on a square grid, resampled from a source covering `sizeX` x `sizeY` centimetres.
@@ -157,6 +158,14 @@ Ground fromMxBikes(const fs::path& folder, const Quality& quality, const fs::pat
             }
         }
         const double total = line.length();
+        if (!rdf.empty() && total > 0) {
+            const Block race = parseConfig(readText(rdf));
+            for (int i = 1; i <= 16; ++i)
+                if (const Block* split = race.block("split" + std::to_string(i))) {
+                    const double part = std::fmod(split->number("long") - finish, total) / total;
+                    out.splits.push_back(part < 0 ? part + 1 : part);
+                }
+        }
         const int count = std::max(8, static_cast<int>(total / 8));
         for (int i = 0; i < count; ++i) out.lap.push_back(south(line.at(std::fmod(finish + total * i / count, total)).position));
         if (terrain.centerlines.size() > 1) {
@@ -195,13 +204,17 @@ void write(const fs::path& tracks, const std::string& name, const Ground& ground
             std::snprintf(point, sizeof(point), "%s %.1f %.1f\n", key, p.x, p.z);
             line += point;
         }
+    for (double split : ground.splits) {
+        std::snprintf(point, sizeof(point), "splitat %.5f\n", split);
+        line += point;
+    }
     writeText(folder / "line.txt", line);
     std::cout << "Ground: " << ground.samples << " x " << ground.samples << " points over " << ground.size / 100 << " m\n"
               << "Wrote " << folder.string() << "\n";
 }
 
 // Raised whenever the files written here change, so that cached tracks are converted again.
-constexpr int FORMAT = 1;
+constexpr int FORMAT = 2;
 
 bool isBikes(const fs::path& folder)
 {
