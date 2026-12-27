@@ -39,6 +39,8 @@ Use `-On` to switch them back, or `-Uninstall` to remove them.
 
 ## If something is wrong
 
+- **Black triangles on the ground:** press **F6** slowly, up to four times, and note which press removes
+  them. Restart the game to undo it.
 - **Trees too dark:** press **F7** to try other lighting. Wrong tree or fence look: **F9**.
 - **Wrong ground colours:** press **F8**.
 - **Anything else:** the log is `ue4ss\Mods\MTGModTracks\test.txt` in the game's `Win64` folder.

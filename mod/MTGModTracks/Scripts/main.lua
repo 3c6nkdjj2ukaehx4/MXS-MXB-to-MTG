@@ -1,5 +1,6 @@
 -- MTGModTracks: loads a converted MX Bikes or MX Simulator track into a Motocross The Game level.
 --
+--   F6   switch off one more kind of shading (to find the cause of a glitch)
 --   F7   try other lighting on trees     F8  another ground material     F9  another tree material
 --   F10  build the track by hand, if it did not happen by itself
 --
@@ -263,6 +264,29 @@ end
 
 ---------------------------------------------------------------- track files
 
+-- Takes the tiny sharp bumps out of the ground, where stray dark triangles show. No point moves more
+-- than LIMIT in a pass, so jumps, berms and ruts keep their shape.
+local LIMIT, PASSES = 6, 2 -- centimetres
+
+local function smooth(heights, n)
+    for _ = 1, PASSES do
+        local before = {}
+        for i = 0, n * n - 1 do before[i] = heights[i] end
+        for row = 1, n - 2 do
+            local at = row * n
+            for col = 1, n - 2 do
+                local i = at + col
+                local around = (2 * (before[i - 1] + before[i + 1] + before[i - n] + before[i + n])
+                    + before[i - n - 1] + before[i - n + 1] + before[i + n - 1] + before[i + n + 1]
+                    + 4 * before[i]) / 16
+                local move = around - before[i]
+                if move > LIMIT then move = LIMIT elseif move < -LIMIT then move = -LIMIT end
+                heights[i] = before[i] + move
+            end
+        end
+    end
+end
+
 local function load_track()
     local folder = picked and picked.folder
     if not folder then
@@ -289,6 +313,7 @@ local function load_track()
     end
     local heights, unpack = {}, string.unpack
     for i = 0, n * n - 1 do heights[i] = unpack("<f", data, i * 4 + 1) end
+    smooth(heights, n)
     track.heights, track.n, track.cell = heights, n, track.size / (n - 1)
     return track
 end
@@ -933,6 +958,26 @@ local function next_material(kind, paint)
     kind.chosen = kind.chosen % #kind.list + 1
     paint()
 end
+
+-- F6: for finding what draws dark triangles. Each press switches one more kind of shading off; the
+-- game is as before after a restart.
+local shading = {
+    { "contact shadows", { "r.ContactShadows 0" } },
+    { "screen-space shading", { "r.AmbientOcclusionLevels 0", "r.Lumen.ScreenProbeGather.ScreenTraces 0",
+                                "r.Lumen.Reflections.ScreenTraces 0" } },
+    { "virtual shadow maps", { "r.Shadow.Virtual.Enable 0" } },
+    { "all moving shadows", { "r.ShadowQuality 0" } },
+}
+local switched_off = 0
+on_key(Key.F6, "F6", function()
+    local controller = FindFirstOf("PlayerController")
+    if not valid(controller) or switched_off >= #shading then return end
+    switched_off = switched_off + 1
+    local entry = shading[switched_off]
+    log(string.format("press %d: %s off", switched_off, entry[1]))
+    local system = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
+    for _, command in ipairs(entry[2]) do system:ExecuteConsoleCommand(controller:GetWorld(), command, controller) end
+end)
 
 on_key(Key.F7, "F7", function()
     if not loaded then return end
