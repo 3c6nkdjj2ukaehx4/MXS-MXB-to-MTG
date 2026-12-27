@@ -52,6 +52,11 @@ if (-not (Test-Path (Join-Path $loader "UE4SS.dll"))) {
     } finally { Remove-Item $work -Recurse -Force }
 }
 
+# Where this game keeps the functions UE4SS cannot find by itself.
+$signatures = Join-Path $loader "UE4SS_Signatures"
+New-Item -ItemType Directory -Force $signatures | Out-Null
+Copy-Item (Join-Path $PSScriptRoot "signatures\*.lua") $signatures -Force
+
 # Only this project's mod is enabled; UE4SS's sample mods (cheats, console) stay off.
 $mods = Join-Path $loader "Mods"
 foreach ($mod in Get-ChildItem (Join-Path $PSScriptRoot "mod") -Directory) {

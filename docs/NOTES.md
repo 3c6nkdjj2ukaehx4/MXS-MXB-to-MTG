@@ -1,6 +1,6 @@
 # What is known about Motocross The Game
 
-From its executable (Unreal Engine 5.7). Not yet confirmed in the running game.
+From its executable and UE4SS's log (the running game reports Unreal Engine 5.8). Not yet confirmed by the probe.
 
 - Track list: built by `UMTGMenuEntryAction_TrackList::BuildEntriesFromLinkedTable` from `TrackMapDataTable`
   (row struct `FMTGTrackMapData`), filled from JSON static data by `UMTGStaticDataCollectionSystem`.
