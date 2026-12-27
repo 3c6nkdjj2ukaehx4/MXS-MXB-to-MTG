@@ -1,12 +1,12 @@
-// mtgconvert: turns an unpacked MX Bikes or MX Simulator track folder into the files the
-// Motocross The Game mod reads, under the project's Mods folder.
+// mtgconvert: turns an MX Bikes or MX Simulator track folder into the files the Motocross The Game
+// mod reads: the ground, its picture, the objects, the start and the race line. The mod runs it.
 //
-// The ground, its picture, the objects, the start and the race line.
+//   mtgconvert --list <Mods>                   one line per track: folder, title, name in the cache
+//   mtgconvert --convert <track> <cache>       converts, unless the cache is already up to date
 #include <iostream>
 
 #include "assets.hpp"
 #include "common.hpp"
-#include "config.hpp"
 #include "ground.hpp"
 #include "mxb.hpp"
 #include "mxs.hpp"
@@ -24,18 +24,6 @@ struct Quality {
     int ground;  // pixels across the ground picture
 };
 const Quality QUALITIES[] = {{"original", 0, 8192}, {"high", 2048, 4096}, {"medium", 1024, 4096}, {"low", 512, 2048}};
-
-const Quality& askQuality()
-{
-    std::cout << "Quality:\n  1) original (default)\n  2) high\n  3) medium\n  4) low\n";
-    std::string answer;
-    for (;;) {
-        std::cout << "Choose 1-4 [1]: " << std::flush;
-        if (!readLine(answer) || answer.empty()) return QUALITIES[0];
-        for (int i = 0; i < 4; ++i)
-            if (lower(answer) == QUALITIES[i].name || answer == std::to_string(i + 1)) return QUALITIES[i];
-    }
-}
 
 struct Ground {
     std::string title;
@@ -205,54 +193,117 @@ void write(const fs::path& tracks, const std::string& name, const Ground& ground
             line += point;
         }
     writeText(folder / "line.txt", line);
-    writeText(tracks / "current.txt", name + "\n"); // the track the mod loads
     std::cout << "Ground: " << ground.samples << " x " << ground.samples << " points over " << ground.size / 100 << " m\n"
               << "Wrote " << folder.string() << "\n";
 }
 
-// The project's Mods folder (found from where the converter was built), or one beside the converter.
-fs::path modsFolder()
+// Raised whenever the files written here change, so that cached tracks are converted again.
+constexpr int FORMAT = 1;
+
+bool isBikes(const fs::path& folder)
 {
-    std::error_code error;
-    for (fs::path folder = exeFolder(); folder != folder.parent_path(); folder = folder.parent_path())
-        if (fs::is_regular_file(folder / "install.ps1", error)) return folder / "Mods";
-    return exeFolder() / "Mods";
+    for (const auto& entry : fs::directory_iterator(folder))
+        if (lower(entry.path().extension().string()) == ".trh") return true;
+    return false;
+}
+
+std::string trackTitle(const fs::path& folder, bool bikes)
+{
+    std::string title;
+    if (bikes) {
+        for (const auto& entry : fs::directory_iterator(folder))
+            if (lower(entry.path().extension().string()) == ".ini" && lower(entry.path().filename().string()) != "params.ini") {
+                const Block config = parseConfig(readText(entry.path()));
+                if (const Block* info = config.block("info")) title = info->text("name");
+            }
+    } else if (fs::is_regular_file(folder / "desc")) {
+        title = readText(folder / "desc");
+        title = title.substr(0, title.find('\n'));
+    }
+    while (!title.empty() && (title.back() == '\r' || title.back() == ' ')) title.pop_back();
+    std::replace(title.begin(), title.end(), '\t', ' ');
+    return title.empty() ? folder.filename().string() : title;
+}
+
+// Differs when the source track or the quality does.
+std::string signature(const fs::path& source, const Quality& quality)
+{
+    uintmax_t files = 0, bytes = 0;
+    long long newest = 0;
+    for (const auto& entry : fs::recursive_directory_iterator(source)) {
+        if (!entry.is_regular_file()) continue;
+        ++files;
+        bytes += entry.file_size();
+        newest = std::max(newest, static_cast<long long>(entry.last_write_time().time_since_epoch().count()));
+    }
+    return std::to_string(FORMAT) + " " + quality.name + " " + std::to_string(files) + " " + std::to_string(bytes) + " "
+           + std::to_string(newest) + "\n";
+}
+
+// "original" unless quality.txt in the Mods folder names another.
+const Quality& chosenQuality(const fs::path& mods)
+{
+    if (fs::is_regular_file(mods / "quality.txt")) {
+        const std::string text = lower(readText(mods / "quality.txt"));
+        for (const Quality& quality : QUALITIES)
+            if (text.rfind(quality.name, 0) == 0) return quality;
+    }
+    return QUALITIES[0];
+}
+
+void list(const fs::path& mods)
+{
+    for (const auto& entry : fs::directory_iterator(mods)) {
+        try {
+            if (!entry.is_directory()) continue;
+            const bool bikes = isBikes(entry.path());
+            if (!bikes && !fs::is_regular_file(entry.path() / "terrain.hf")) continue;
+            const std::string folder = entry.path().filename().string();
+            std::cout << folder << '\t' << trackTitle(entry.path(), bikes) << '\t' << safeName(folder) << '\n';
+        } catch (const std::exception& e) {
+            std::cerr << "skipped a folder: " << e.what() << "\n";
+        }
+    }
+}
+
+void convert(const fs::path& source, const fs::path& cache)
+{
+    const Quality& quality = chosenQuality(source.parent_path());
+    const std::string name = safeName(source.filename().string());
+    const fs::path target = cache / name;
+    const std::string stamp = signature(source, quality);
+    if (fs::is_regular_file(target / "source.txt") && readText(target / "source.txt") == stamp) {
+        std::cout << "up to date\n";
+        return;
+    }
+    // Shown in the console window; the ordinary output goes to the mod's log.
+    std::cerr << "Converting " << source.filename().string() << " for Motocross The Game.\nPlease wait...\n";
+    fs::create_directories(target);
+    fs::remove(target / "source.txt");
+    fs::remove_all(target / "assets");
+    write(cache, name, isBikes(source) ? fromMxBikes(source, quality, target) : fromMxSimulator(source, quality, target));
+    writeText(target / "source.txt", stamp);
 }
 
 } // namespace
 
 int main(int argc, char** argv)
 {
-    int status = 0;
     try {
-        const fs::path mods = modsFolder();
-        std::string track = argc > 1 ? argv[1] : "";
-        if (track.empty()) {
-            std::cout << "Track folder to convert, MX Bikes or MX Simulator (you can drag it onto this window):\n> " << std::flush;
-            std::string answer;
-            if (!readLine(answer) || answer.empty()) fail("no track folder given");
-            track = fs::u8path(answer).string();
+        const std::string command = argc > 1 ? argv[1] : "";
+        if (command == "--list" && argc == 3) {
+            list(fs::path(argv[2]));
+        } else if (command == "--convert" && argc == 4) {
+            convert(fs::path(argv[2]).lexically_normal(), fs::path(argv[3]));
+        } else {
+            std::cout << "Nothing to run by hand: put track folders in the Mods folder and start the game.\n"
+                         "Press Enter to close." << std::flush;
+            std::cin.get();
         }
-        fs::path source = fs::absolute(track).lexically_normal();
-        if (!source.has_filename()) source = source.parent_path();
-        if (!fs::is_directory(source)) fail("expected an unpacked track folder (packaged and protected tracks are not supported)");
-
-        bool bikes = false;
-        for (const auto& entry : fs::directory_iterator(source)) bikes = bikes || lower(entry.path().extension().string()) == ".trh";
-        std::cout << "Reading " << source.filename().string() << (bikes ? " (MX Bikes)\n" : " (MX Simulator)\n");
-        const Quality& quality = askQuality();
-        const std::string name = safeName(source.filename().string());
-        const fs::path target = mods / name;
-        std::error_code same;
-        if (fs::equivalent(source, target, same))
-            fail("that folder is inside Mods, where the result goes. Move it somewhere else and convert it from there");
-        fs::create_directories(target);
-        write(mods, name, bikes ? fromMxBikes(source, quality, target) : fromMxSimulator(source, quality, target));
-        std::cout << "Restart the game, then pick the track under Mods.\n";
+        return 0;
     } catch (const std::exception& e) {
+        std::cout << "error: " << e.what() << "\n";
         std::cerr << "error: " << e.what() << "\n";
-        status = 1;
+        return 1;
     }
-    pauseBeforeClosing();
-    return status;
 }

@@ -112,29 +112,35 @@ end
 local mods_folder = (read_file(here .. "/mods_dir.txt") or ""):match("^%s*(.-)%s*$")
 if mods_folder == "" then mods_folder = here .. "/../../../Mods" end
 
-local function track_title(folder)
-    local text = read_file(folder .. "/track.txt")
-    return text and text:match("title=([^\r\n]*)")
+-- The folder holds tracks as MX Bikes and MX Simulator have them. The converter, built beside it,
+-- turns them into what is loaded here, kept in the project's Cache folder.
+local project = (mods_folder:gsub("/", "\\"):match("^(.*)\\[^\\]+\\*$")) or "."
+local converter = project .. "\\converter\\build\\Release\\mtgconvert.exe"
+local cache_folder = project .. "\\Cache"
+
+-- Runs the converter and returns what it printed, line by line.
+local function run_converter(arguments)
+    -- cmd takes off the outer quotes and keeps the ones around each path
+    local pipe = io.popen('""' .. converter .. '" ' .. arguments .. '"')
+    if not pipe then return {}, false end
+    local lines = {}
+    for line in pipe:lines() do lines[#lines + 1] = line end
+    return lines, pipe:close()
 end
 
 local function find_tracks()
     local found = {}
-    local function add(name)
-        local folder = mods_folder .. "/" .. name
-        local title = track_title(folder)
-        if title then
-            local row = "mod_" .. name:lower():gsub("[^%w]", "_")
-            found[#found + 1] = { name = name, folder = folder, title = title, row = row }
-        end
+    local ok, lines = pcall(run_converter, '--list "' .. mods_folder:gsub("/", "\\") .. '"')
+    if not ok then
+        log("the converter cannot be run: " .. tostring(lines))
+        return found
     end
-    local ok, list = pcall(io.popen, 'dir /b /ad "' .. mods_folder:gsub("/", "\\") .. '" 2>nul')
-    if ok and list then
-        for name in list:lines() do add(name) end
-        list:close()
-    else
-        log("the Mods folder cannot be listed; only the last converted track is offered")
-        local current = read_file(mods_folder .. "/current.txt")
-        if current then add(current:match("^%s*(.-)%s*$")) end
+    for _, line in ipairs(lines) do
+        local name, title, cached = line:match("^([^\t]+)\t([^\t]*)\t([^\t\r]+)")
+        if name then
+            found[#found + 1] = { name = name, title = title, source = mods_folder:gsub("/", "\\") .. "\\" .. name,
+                                  folder = cache_folder .. "\\" .. cached, row = "mod_" .. cached:lower():gsub("[^%w]", "_") }
+        end
     end
     return found
 end
@@ -265,16 +271,18 @@ end
 ---------------------------------------------------------------- track files
 
 local function load_track()
-    local folder = picked and picked.folder
-    if not folder then
-        local current = read_file(mods_folder .. "/current.txt")
-        if not current then
-            log("no converted track: run mtgconvert first (looked in " .. mods_folder .. ")")
-            return nil
-        end
-        folder = mods_folder .. "/" .. current:match("^%s*(.-)%s*$")
-        log("  no mod track was picked in the menu: loading the last converted one")
+    if not picked then
+        log("pick a track under Mods first")
+        return nil
     end
+    -- Every time: it returns at once unless the track, or the quality, has changed.
+    local lines, converted = run_converter('--convert "' .. picked.source .. '" "' .. cache_folder .. '"')
+    for _, line in ipairs(lines) do log("  converter: " .. line) end
+    if not converted then
+        log("  the track could not be converted")
+        return nil
+    end
+    local folder = picked.folder
     local text = read_file(folder .. "/track.txt")
     local data = read_file(folder .. "/heights.bin", "rb")
     if not text or not data then

@@ -12,19 +12,21 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 
 ## Add a track
 
-1. Run `converter\build\Release\mtgconvert.exe`.
-2. Drag the track's folder onto the window and press **Enter**.
-3. Press **Enter** again for original quality.
+Copy the track's folder, just as MX Bikes or MX Simulator has it, into the `Mods` folder here. Then
+restart the game. That is all.
 
-The result is written to the `Mods` folder for you, so don't copy tracks in there yourself. Restart the game if it is open.
+The track is converted the first time you load it, which can take a few minutes. A console window
+shows while that happens. Later loads are quick.
+
+Only unpacked folders work (not `.pkz` or `.zip`). For faster loading, make a file `Mods\quality.txt`
+containing `medium` or `low`.
 
 ## Play it
 
 1. Start Steam, then run `MotocrossTheGameSteam-Win64-Shipping.exe` in the game's
    `MotocrossTheGame\Binaries\Win64` folder.
 2. In Single Race, Training or Private, choose **Mods**, then your track.
-3. The track builds by itself. The screen stays black and the game freezes for a few seconds while it
-   does. If nothing happens, press **F10**.
+3. The screen stays black while the track is built. If nothing happens, press **F10** on the bike.
 
 ## Before playing online
 
