@@ -359,7 +359,7 @@ end
 local built_in -- the world the track was built in
 local ground_mesh, ground_sections, ground_picture, candidates, chosen
 
--- Materials in the game that take a picture as their colour. F11 tries them on the ground in turn.
+-- Materials in the game that take a picture as their colour. F8 tries them on the ground in turn.
 local function find_materials()
     local found = {}
     for _, material in ipairs(FindAllOf("MaterialInstanceConstant") or {}) do
@@ -378,8 +378,8 @@ local function find_materials()
     table.sort(found, function(a, b)
         local function rank(entry)
             local name = entry.material:GetFName():ToString():lower()
-            -- plain, matte, opaque surfaces first
-            for i, word in ipairs({ "stained_concrete", "stones", "concrete", "pallet", "rusty", "bales" }) do
+            -- signs and banners first: they show their picture exactly where the mesh says to
+            for i, word in ipairs({ "sign", "banner", "mule", "barrel", "pallet", "bales", "concrete", "stones" }) do
                 if name:find(word) then return i end
             end
             return 100
@@ -391,6 +391,37 @@ local function find_materials()
     return found
 end
 
+-- What actually ended up on the ground, for working out why a picture does not show.
+local function report_material(entry)
+    pcall(function() log("  on the ground now: " .. ground_mesh:GetMaterial(0):GetFullName()) end)
+    pcall(function()
+        local value = ground_mesh:GetMaterial(0):K2_GetTextureParameterValue(FName(entry.inputs[1]))
+        log("  its " .. entry.inputs[1] .. " picture: " .. value:GetFullName())
+    end)
+    pcall(function() log("  made from: " .. entry.material.Parent:GetFullName()) end)
+    pcall(function()
+        local names = {}
+        entry.material.ScalarParameterValues:ForEach(function(_, element)
+            names[#names + 1] = element:get().ParameterInfo.Name:ToString() .. "=" .. tostring(element:get().ParameterValue)
+        end)
+        log("  numbers: " .. table.concat(names, ", "))
+    end)
+end
+
+-- A few of the mesh's picture coordinates, read back from the component.
+local function report_coordinates(mesh)
+    local ok, problem = pcall(function()
+        local section = mesh.ProcMeshSections[1]
+        local vertices = section.ProcVertexBuffer
+        local count = vertices:GetArrayNum()
+        for _, i in ipairs({ 1, 2, 130, count }) do
+            local v = vertices[i]
+            log(string.format("  vertex %d of %d: picture at %.3f %.3f", i, count, v.UV0.X, v.UV0.Y))
+        end
+    end)
+    if not ok then log("  could not read the coordinates back: " .. tostring(problem)) end
+end
+
 local function try_material(index)
     local entry = candidates[index]
     log(string.format("material %d of %d: %s  [%s]", index, #candidates, entry.material:GetFullName(),
@@ -398,6 +429,7 @@ local function try_material(index)
     local instance = ground_mesh:CreateDynamicMaterialInstance(0, entry.material, FName("None"))
     for _, input in ipairs(entry.inputs) do instance:SetTextureParameterValue(FName(input), ground_picture) end
     for section = 1, ground_sections - 1 do ground_mesh:SetMaterial(section, instance) end
+    report_material(entry)
 end
 
 local function load_custom_track()
@@ -429,7 +461,8 @@ local function load_custom_track()
         local library = StaticFindObject("/Script/Engine.Default__KismetRenderingLibrary")
         return library:ImportFileAsTexture2D(world, track.picture)
     end)
-    log("  " .. #candidates .. " materials to try with F11, picture " .. tostring(valid(ground_picture)))
+    log("  " .. #candidates .. " materials to try with F8, picture " .. tostring(valid(ground_picture)))
+    report_coordinates(ground_mesh)
     if #candidates > 0 and valid(ground_picture) then
         step("putting the picture on the ground", function() chosen = 1; try_material(1) end)
     end
@@ -446,13 +479,13 @@ RegisterKeyBind(Key.F10, function()
     end)
 end)
 
----------------------------------------------------------------- 4. trying materials (F11)
+---------------------------------------------------------------- 4. trying materials (F8; F11 is the game's full screen)
 
-RegisterKeyBind(Key.F11, function()
+RegisterKeyBind(Key.F8, function()
     ExecuteInGameThread(function()
         local ok, problem = pcall(function()
             if not candidates or #candidates == 0 or not valid(ground_picture) or not valid(ground_mesh) then
-                log("F11: press F10 first (or there is no picture or no usable material)")
+                log("F8: press F10 first (or there is no picture or no usable material)")
                 return
             end
             chosen = chosen % #candidates + 1

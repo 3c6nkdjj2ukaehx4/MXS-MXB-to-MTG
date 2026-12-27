@@ -33,7 +33,7 @@ anti-cheat. **Switch mods off before playing online** (`.\install.ps1 -Off`), or
 3. Start Steam, then run `MotocrossTheGameSteam-Win64-Shipping.exe` from that folder.
 4. Load any track. Once you are riding, press **F10** and wait; the game freezes while the ground is built.
 
-F11 tries the ground picture on other materials from the game, if it looks wrong. The converted track replaces the ground of the level you loaded, with its start under your bike. The log
+F8 tries the ground picture on other materials from the game, if it looks wrong. The converted track replaces the ground of the level you loaded, with its start under your bike. The log
 is in `Binaries\Win64\ue4ss\Mods\MTGModTracks\test.txt`.
 
 Build the converter with Visual Studio 2022 and CMake:
