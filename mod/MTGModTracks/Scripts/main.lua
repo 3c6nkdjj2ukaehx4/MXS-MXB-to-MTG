@@ -175,6 +175,9 @@ local function new_track_table()
     local first = source:FindRow(source_row)
     assert(first, "the track to copy is missing")
     local data = copy_of(source, "DT_Tracks_Mods")
+    -- A new object comes back as a plain one; looked up by its path, it has the functions of a table.
+    data = StaticFindObject((data:GetFullName():match("^%S+%s+(.+)$")))
+    assert(valid(data), "the new track table cannot be found")
     if not valid(data.RowStruct) then data.RowStruct = source.RowStruct end
     for _, track in ipairs(tracks) do
         -- The slug stays the copied track's, so the game loads that level as usual.
