@@ -4,7 +4,7 @@ Loads **MX Simulator** and **MX Bikes** tracks into **Motocross The Game**.
 
 ## Where it stands
 
-**Early work: only the ground of a converted track loads so far.** Motocross The Game has no custom track
+**Early work: only the ground of a converted track, with its colours, loads so far.** Motocross The Game has no custom track
 support, so a mod has to be written first.
 
 | Step | State |
@@ -14,9 +14,10 @@ support, so a mod has to be written first.
 | 3. Add an entry to the in-game track list | Done |
 | 4. Ride on ground the mod builds | Done |
 | 5. Load the ground of a converted MX Bikes or MX Simulator track | Being tested |
-| 6. Ground textures, objects and sky | Not started |
-| 7. Race line, start gate and laps | Not started |
-| 8. Pick a custom track from the menu | Not started |
+| 6. Ground colours | Being tested |
+| 7. Objects and sky | Not started |
+| 8. Race line, start gate and laps | Not started |
+| 9. Pick a custom track from the menu | Not started |
 
 ## Online play and anti-cheat
 
@@ -32,7 +33,7 @@ anti-cheat. **Switch mods off before playing online** (`.\install.ps1 -Off`), or
 3. Start Steam, then run `MotocrossTheGameSteam-Win64-Shipping.exe` from that folder.
 4. Load any track. Once you are riding, press **F10** and wait; the game freezes while the ground is built.
 
-The converted track replaces the ground of the level you loaded, with its start under your bike. The log
+F11 tries the ground picture on other materials from the game, if it looks wrong. The converted track replaces the ground of the level you loaded, with its start under your bike. The log
 is in `Binaries\Win64\ue4ss\Mods\MTGModTracks\test.txt`.
 
 Build the converter with Visual Studio 2022 and CMake:

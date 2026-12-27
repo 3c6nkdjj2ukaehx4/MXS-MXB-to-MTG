@@ -6,6 +6,7 @@
 
 #include "common.hpp"
 #include "config.hpp"
+#include "ground.hpp"
 #include "mxb.hpp"
 #include "mxs.hpp"
 
@@ -22,6 +23,7 @@ struct Ground {
     std::vector<float> heights;      // samples x samples
     double startX = 0, startY = 0;   // middle of the start gate
     double startYaw = 0;             // degrees from east towards south, the way the riders face
+    Image picture;                   // seen from above, covering the same square
 };
 
 // Heights on a square grid, resampled from a source covering `sizeX` x `sizeY` centimetres.
@@ -63,16 +65,18 @@ Ground fromMxSimulator(const fs::path& folder)
     } else {
         out.startX = out.startY = out.size / 2;
     }
+    out.picture = groundFromTiles(track, folder);
     return out;
 }
 
 Ground fromMxBikes(const fs::path& folder)
 {
-    fs::path trh, rdf, ini;
+    fs::path trh, rdf, ini, map;
     for (const auto& entry : fs::directory_iterator(folder)) {
         const std::string extension = lower(entry.path().extension().string());
         if (extension == ".trh") trh = entry.path();
         if (extension == ".rdf") rdf = entry.path();
+        if (extension == ".map") map = entry.path();
         if (extension == ".ini" && lower(entry.path().filename().string()) != "params.ini") ini = entry.path();
     }
     const Terrain terrain = readTrh(trh);
@@ -108,6 +112,7 @@ Ground fromMxBikes(const fs::path& folder)
             }
         }
     }
+    if (!map.empty()) out.picture = groundFromMap(map, out.size / 100);
     return out;
 }
 
@@ -120,6 +125,8 @@ void write(const fs::path& tracks, const std::string& name, const Ground& ground
     std::snprintf(text, sizeof(text), "samples=%d\nsize=%.3f\nstartx=%.3f\nstarty=%.3f\nstartyaw=%.3f\n", ground.samples, ground.size,
                   ground.startX, ground.startY, ground.startYaw);
     writeText(folder / "track.txt", "title=" + (ground.title.empty() ? name : ground.title) + "\n" + text);
+    fs::remove(folder / "ground.png");
+    if (!ground.picture.pixels.empty()) writePng(folder / "ground.png", ground.picture);
     writeText(tracks / "current.txt", name + "\n"); // the track the mod loads
     std::cout << "Ground: " << ground.samples << " x " << ground.samples << " points over " << ground.size / 100 << " m\n"
               << "Wrote " << folder.string() << "\n";

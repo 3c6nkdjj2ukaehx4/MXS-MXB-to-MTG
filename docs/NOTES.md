@@ -29,7 +29,8 @@ From its executable and UE4SS's log (the running game reports Unreal Engine 5.8)
 
 ## Open questions
 
-- Can the Landscape be hidden and its collision removed at run time?
+- Is the original ground gone for good once its heightfield collision components are destroyed?
 - What surface type does the bike physics assume on a built mesh?
-- Which material in the game can show our own textures?
+- This game's materials take base colour in a texture parameter `CR/CA` (normal in `NRM` or `N`). Which one
+  suits a stretched ground picture best?
 - Do laps, resets and the start gate follow a replaced race line?

@@ -179,7 +179,7 @@ end)
 
 -- <Win64>\CustomTracks, written by mtgconvert. The mod folder is <Win64>\ue4ss\Mods\MTGModTracks.
 local tracks_folder = here .. "/../../../CustomTracks"
-local CHUNK = 128 -- cells along a side of one mesh
+local CHUNK = 128 -- cells along a side of one mesh section
 
 local function read_file(path, mode)
     local file = io.open(path, mode or "r")
@@ -202,7 +202,7 @@ local function load_track()
         log("track files missing in " .. folder)
         return nil
     end
-    local track = {}
+    local track = { picture = folder .. "/ground.png" }
     for key, value in text:gmatch("([%a]+)=([^\r\n]*)") do track[key] = tonumber(value) or value end
     local n = track.samples
     if type(n) ~= "number" or n < 2 or n > 2049 or #data ~= n * n * 4 then
@@ -219,15 +219,18 @@ local function spawn_actor(world)
     return world:SpawnActor(StaticFindObject("/Script/Engine.Actor"), { X = 0, Y = 0, Z = 0 }, { Pitch = 0, Yaw = 0, Roll = 0 })
 end
 
-local function add_mesh(actor, vertices, triangles, normals, uvs, names)
+local function new_mesh(actor)
     local class = StaticFindObject("/Script/ProceduralMeshComponent.ProceduralMeshComponent")
     local identity = { Rotation = { X = 0, Y = 0, Z = 0, W = 1 }, Translation = { X = 0, Y = 0, Z = 0 },
                        Scale3D = { X = 1, Y = 1, Z = 1 } }
     local mesh = actor:AddComponentByClass(class, false, identity, false)
     mesh.bUseComplexAsSimpleCollision = true
-    mesh:SetCollisionProfileName(FName("BlockAll"), true)
-    local values = { SectionIndex = 0, Vertices = vertices, Triangles = triangles, Normals = normals, UV0 = uvs,
-                     UV1 = {}, UV2 = {}, UV3 = {}, VertexColors = {}, Tangents = {}, bCreateCollision = true,
+    return mesh
+end
+
+local function add_section(mesh, section, vertices, triangles, normals, uvs, names, collides)
+    local values = { SectionIndex = section, Vertices = vertices, Triangles = triangles, Normals = normals, UV0 = uvs,
+                     UV1 = {}, UV2 = {}, UV3 = {}, VertexColors = {}, Tangents = {}, bCreateCollision = collides,
                      bSRGBConversion = false }
     local arguments, count = {}, 0
     for _, name in ipairs(names) do
@@ -237,8 +240,6 @@ local function add_mesh(actor, vertices, triangles, normals, uvs, names)
         end
     end
     mesh:CreateMeshSection_LinearColor(table.unpack(arguments, 1, count))
-    mesh:SetVisibility(true, true)
-    return mesh
 end
 
 -- Builds the ground with the track's start under the bike, facing the way the bike faces.
@@ -263,6 +264,10 @@ local function build_ground(track, world, at, yaw)
     end
 
     local chunks = math.ceil((n - 1) / CHUNK)
+    -- The ground is drawn as one object so that no borders show. Collision is built in separate,
+    -- unseen pieces, because one object would be cooked again for every section added.
+    local shown = new_mesh(actor)
+    shown:SetCollisionEnabled(0)
     for chunk_row = 0, chunks - 1 do
         for chunk_col = 0, chunks - 1 do
             local col0, row0 = chunk_col * CHUNK, chunk_row * CHUNK
@@ -294,11 +299,17 @@ local function build_ground(track, world, at, yaw)
                 end
             end
             log(string.format("  chunk %d of %d", chunk_row * chunks + chunk_col + 1, chunks * chunks))
-            add_mesh(actor, vertices, triangles, normals, uvs, names)
+            local section = chunk_row * chunks + chunk_col
+            add_section(shown, section, vertices, triangles, normals, uvs, names, false)
+            local solid = new_mesh(actor)
+            solid:SetCollisionProfileName(FName("BlockAll"), true)
+            add_section(solid, 0, vertices, triangles, normals, uvs, names, true)
+            solid:SetVisibility(false, true)
         end
         collectgarbage()
     end
-    return actor
+    shown:SetVisibility(true, true)
+    return actor, shown, chunks * chunks
 end
 
 -- The original level's ground and dressing. Sky, lights, cameras and the game's own objects stay.
@@ -308,6 +319,7 @@ local hidden_classes = { "^Landscape", "^StaticMeshActor$", "^InstancedFoliageAc
 
 local function hide_level(keep)
     local keep_name = keep:GetFullName()
+    local primitive = StaticFindObject("/Script/Engine.PrimitiveComponent")
     local count = 0
     for _, actor in ipairs(FindAllOf("Actor") or {}) do
         local ok, class = pcall(function() return actor:GetClass():GetFName():ToString() end)
@@ -319,6 +331,9 @@ local function hide_level(keep)
                             actor:SetActorHiddenInGame(true)
                             actor:SetActorEnableCollision(false)
                             count = count + 1
+                            actor:K2_GetComponentsByClass(primitive):ForEach(function(_, element)
+                                pcall(function() element:get():SetCollisionEnabled(0) end)
+                            end)
                         end
                     end)
                     break
@@ -327,9 +342,63 @@ local function hide_level(keep)
         end
     end
     log("  hidden " .. count .. " actors of the original level")
+    -- The original ground's collision pieces stay solid when merely switched off, so they are removed.
+    -- They come back the next time the level is loaded.
+    local removed = 0
+    for _, component in ipairs(FindAllOf("LandscapeHeightfieldCollisionComponent") or {}) do
+        if pcall(function()
+                component:SetCollisionEnabled(0)
+                component:K2_DestroyComponent(component)
+            end) then
+            removed = removed + 1
+        end
+    end
+    log("  removed " .. removed .. " pieces of the original ground's collision")
 end
 
 local built_in -- the world the track was built in
+local ground_mesh, ground_sections, ground_picture, candidates, chosen
+
+-- Materials in the game that take a picture as their colour. F11 tries them on the ground in turn.
+local function find_materials()
+    local found = {}
+    for _, material in ipairs(FindAllOf("MaterialInstanceConstant") or {}) do
+        pcall(function()
+            local inputs = {}
+            material.TextureParameterValues:ForEach(function(_, element)
+                local name = element:get().ParameterInfo.Name:ToString()
+                -- "CR/CA" is this game's colour picture (roughness or opacity in its alpha).
+                if name == "CR/CA" or name == "Albedo" then
+                    inputs[#inputs + 1] = name
+                end
+            end)
+            if #inputs > 0 then found[#found + 1] = { material = material, inputs = inputs } end
+        end)
+    end
+    table.sort(found, function(a, b)
+        local function rank(entry)
+            local name = entry.material:GetFName():ToString():lower()
+            -- plain, matte, opaque surfaces first
+            for i, word in ipairs({ "stained_concrete", "stones", "concrete", "pallet", "rusty", "bales" }) do
+                if name:find(word) then return i end
+            end
+            return 100
+        end
+        local x, y = rank(a), rank(b)
+        if x ~= y then return x < y end
+        return a.material:GetFName():ToString() < b.material:GetFName():ToString()
+    end)
+    return found
+end
+
+local function try_material(index)
+    local entry = candidates[index]
+    log(string.format("material %d of %d: %s  [%s]", index, #candidates, entry.material:GetFullName(),
+                      table.concat(entry.inputs, ", ")))
+    local instance = ground_mesh:CreateDynamicMaterialInstance(0, entry.material, FName("None"))
+    for _, input in ipairs(entry.inputs) do instance:SetTextureParameterValue(FName(input), ground_picture) end
+    for section = 1, ground_sections - 1 do ground_mesh:SetMaterial(section, instance) end
+end
 
 local function load_custom_track()
     local controller = FindFirstOf("PlayerController")
@@ -349,9 +418,21 @@ local function load_custom_track()
     log(string.format("  %s: %d x %d points over %.0f m", tostring(track.title), track.n, track.n, track.size / 100))
     local at = controller.Pawn:K2_GetActorLocation()
     local ahead = controller.Pawn:GetActorForwardVector()
-    local ground = step("building the ground", function() return build_ground(track, world, at, math.atan(ahead.Y, ahead.X)) end)
+    local ground
+    step("building the ground", function()
+        ground, ground_mesh, ground_sections = build_ground(track, world, at, math.atan(ahead.Y, ahead.X))
+    end)
     if not ground then return end
     built_in = address
+    step("listing materials", function() candidates, chosen = find_materials(), 0 end)
+    ground_picture = step("loading the ground picture", function()
+        local library = StaticFindObject("/Script/Engine.Default__KismetRenderingLibrary")
+        return library:ImportFileAsTexture2D(world, track.picture)
+    end)
+    log("  " .. #candidates .. " materials to try with F11, picture " .. tostring(valid(ground_picture)))
+    if #candidates > 0 and valid(ground_picture) then
+        step("putting the picture on the ground", function() chosen = 1; try_material(1) end)
+    end
     step("hiding the original level", function() hide_level(ground) end)
     log(string.format("track loaded in %.1f s", os.clock() - started))
 end
@@ -365,29 +446,19 @@ RegisterKeyBind(Key.F10, function()
     end)
 end)
 
----------------------------------------------------------------- 4. materials, for the next step (F11)
+---------------------------------------------------------------- 4. trying materials (F11)
 
 RegisterKeyBind(Key.F11, function()
     ExecuteInGameThread(function()
-        log("F11 pressed")
-        step("materials with texture inputs", function()
-            local listed = 0
-            for _, material in ipairs(FindAllOf("MaterialInstanceConstant") or {}) do
-                local names = {}
-                pcall(function()
-                    material.TextureParameterValues:ForEach(function(_, element)
-                        names[#names + 1] = element:get().ParameterInfo.Name:ToString()
-                    end)
-                end)
-                if #names > 0 and listed < 250 then
-                    listed = listed + 1
-                    log("  " .. material:GetFullName() .. "  [" .. table.concat(names, ", ") .. "]")
-                end
+        local ok, problem = pcall(function()
+            if not candidates or #candidates == 0 or not valid(ground_picture) or not valid(ground_mesh) then
+                log("F11: press F10 first (or there is no picture or no usable material)")
+                return
             end
+            chosen = chosen % #candidates + 1
+            try_material(chosen)
         end)
-        local import = "/Script/Engine.KismetRenderingLibrary:ImportFileAsTexture2D"
-        log("  texture import available: " .. tostring(valid(StaticFindObject(import))))
-        log("F11 done")
+        if not ok then log("material error: " .. tostring(problem)) end
     end)
 end)
 
