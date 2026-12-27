@@ -23,8 +23,13 @@ From its executable and UE4SS's log (the running game reports Unreal Engine 5.8)
   Ultra Dynamic Sky and Weather.
 - UE4SS needs `signatures/FName_Constructor.lua`. Searching all objects while a level loads crashed the game.
 
+- A row added to the table at run time appears in the track menu and loads.
+- A `ProceduralMeshComponent` added with `AddComponentByClass`, using its triangles for collision, can be
+  ridden on.
+
 ## Open questions
 
-- Does a row added at run time show in the menu and load?
-- Does the bike ride on a `ProceduralMeshComponent`, and what surface does the physics assume on it?
-- Can the Landscape be hidden and its collision removed?
+- Can the Landscape be hidden and its collision removed at run time?
+- What surface type does the bike physics assume on a built mesh?
+- Which material in the game can show our own textures?
+- Do laps, resets and the start gate follow a replaced race line?

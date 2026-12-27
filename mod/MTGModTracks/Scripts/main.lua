@@ -175,4 +175,220 @@ RegisterKeyBind(Key.F9, function()
     end)
 end)
 
+---------------------------------------------------------------- 3. a converted track (F10)
+
+-- <Win64>\CustomTracks, written by mtgconvert. The mod folder is <Win64>\ue4ss\Mods\MTGModTracks.
+local tracks_folder = here .. "/../../../CustomTracks"
+local CHUNK = 128 -- cells along a side of one mesh
+
+local function read_file(path, mode)
+    local file = io.open(path, mode or "r")
+    if not file then return nil end
+    local data = file:read("a")
+    file:close()
+    return data
+end
+
+local function load_track()
+    local current = read_file(tracks_folder .. "/current.txt")
+    if not current then
+        log("no converted track: run mtgconvert first (looked in " .. tracks_folder .. ")")
+        return nil
+    end
+    local folder = tracks_folder .. "/" .. current:match("^%s*(.-)%s*$")
+    local text = read_file(folder .. "/track.txt")
+    local data = read_file(folder .. "/heights.bin", "rb")
+    if not text or not data then
+        log("track files missing in " .. folder)
+        return nil
+    end
+    local track = {}
+    for key, value in text:gmatch("([%a]+)=([^\r\n]*)") do track[key] = tonumber(value) or value end
+    local n = track.samples
+    if type(n) ~= "number" or n < 2 or n > 2049 or #data ~= n * n * 4 then
+        log("track files are damaged")
+        return nil
+    end
+    local heights, unpack = {}, string.unpack
+    for i = 0, n * n - 1 do heights[i] = unpack("<f", data, i * 4 + 1) end
+    track.heights, track.n, track.cell = heights, n, track.size / (n - 1)
+    return track
+end
+
+local function spawn_actor(world)
+    return world:SpawnActor(StaticFindObject("/Script/Engine.Actor"), { X = 0, Y = 0, Z = 0 }, { Pitch = 0, Yaw = 0, Roll = 0 })
+end
+
+local function add_mesh(actor, vertices, triangles, normals, uvs, names)
+    local class = StaticFindObject("/Script/ProceduralMeshComponent.ProceduralMeshComponent")
+    local identity = { Rotation = { X = 0, Y = 0, Z = 0, W = 1 }, Translation = { X = 0, Y = 0, Z = 0 },
+                       Scale3D = { X = 1, Y = 1, Z = 1 } }
+    local mesh = actor:AddComponentByClass(class, false, identity, false)
+    mesh.bUseComplexAsSimpleCollision = true
+    mesh:SetCollisionProfileName(FName("BlockAll"), true)
+    local values = { SectionIndex = 0, Vertices = vertices, Triangles = triangles, Normals = normals, UV0 = uvs,
+                     UV1 = {}, UV2 = {}, UV3 = {}, VertexColors = {}, Tangents = {}, bCreateCollision = true,
+                     bSRGBConversion = false }
+    local arguments, count = {}, 0
+    for _, name in ipairs(names) do
+        if values[name] ~= nil then
+            count = count + 1
+            arguments[count] = values[name]
+        end
+    end
+    mesh:CreateMeshSection_LinearColor(table.unpack(arguments, 1, count))
+    mesh:SetVisibility(true, true)
+    return mesh
+end
+
+-- Builds the ground with the track's start under the bike, facing the way the bike faces.
+local function build_ground(track, world, at, yaw)
+    local actor = spawn_actor(world)
+    if not valid(actor) then
+        log("could not spawn an actor")
+        return nil
+    end
+    local n, cell, heights = track.n, track.cell, track.heights
+    local turn = yaw - math.rad(track.startyaw)
+    local cos, sin = math.cos(turn), math.sin(turn)
+    local start_col = math.max(0, math.min(n - 1, math.floor(track.startx / cell + 0.5)))
+    local start_row = math.max(0, math.min(n - 1, math.floor(track.starty / cell + 0.5)))
+    local lift = at.Z - 80 - heights[start_row * n + start_col]
+    local names = parameter_names("/Script/ProceduralMeshComponent.ProceduralMeshComponent:CreateMeshSection_LinearColor")
+
+    local function height(col, row)
+        col = col < 0 and 0 or (col > n - 1 and n - 1 or col)
+        row = row < 0 and 0 or (row > n - 1 and n - 1 or row)
+        return heights[row * n + col]
+    end
+
+    local chunks = math.ceil((n - 1) / CHUNK)
+    for chunk_row = 0, chunks - 1 do
+        for chunk_col = 0, chunks - 1 do
+            local col0, row0 = chunk_col * CHUNK, chunk_row * CHUNK
+            local col1, row1 = math.min(col0 + CHUNK, n - 1), math.min(row0 + CHUNK, n - 1)
+            local vertices, normals, uvs, triangles = {}, {}, {}, {}
+            local v = 0
+            for row = row0, row1 do
+                local dy = row * cell - track.starty
+                for col = col0, col1 do
+                    local dx = col * cell - track.startx
+                    v = v + 1
+                    vertices[v] = { X = at.X + cos * dx - sin * dy, Y = at.Y + sin * dx + cos * dy, Z = lift + height(col, row) }
+                    local gx = (height(col + 1, row) - height(col - 1, row)) / (2 * cell)
+                    local gy = (height(col, row + 1) - height(col, row - 1)) / (2 * cell)
+                    local length = math.sqrt(gx * gx + gy * gy + 1)
+                    local nx, ny = -gx / length, -gy / length
+                    normals[v] = { X = cos * nx - sin * ny, Y = sin * nx + cos * ny, Z = 1 / length }
+                    uvs[v] = { X = col / (n - 1), Y = row / (n - 1) }
+                end
+            end
+            local width, t = col1 - col0 + 1, 0
+            for row = 0, row1 - row0 - 1 do
+                for col = 0, col1 - col0 - 1 do
+                    local a = row * width + col
+                    local b, c, d = a + width, a + 1, a + width + 1
+                    triangles[t + 1], triangles[t + 2], triangles[t + 3] = a, b, c
+                    triangles[t + 4], triangles[t + 5], triangles[t + 6] = c, b, d
+                    t = t + 6
+                end
+            end
+            log(string.format("  chunk %d of %d", chunk_row * chunks + chunk_col + 1, chunks * chunks))
+            add_mesh(actor, vertices, triangles, normals, uvs, names)
+        end
+        collectgarbage()
+    end
+    return actor
+end
+
+-- The original level's ground and dressing. Sky, lights, cameras and the game's own objects stay.
+local hidden_classes = { "^Landscape", "^StaticMeshActor$", "^InstancedFoliageActor$", "^BP_ISM", "^BP_SplineBased_Fences",
+                         "^BP_OffTrack_PCG", "^BP_TextureBasedMainPCG", "^BP_Tent", "^BP_SM_van", "^BP_Pit",
+                         "^BP_StartingGate", "^NiagaraActor$", "^Actor$" }
+
+local function hide_level(keep)
+    local keep_name = keep:GetFullName()
+    local count = 0
+    for _, actor in ipairs(FindAllOf("Actor") or {}) do
+        local ok, class = pcall(function() return actor:GetClass():GetFName():ToString() end)
+        if ok then
+            for _, pattern in ipairs(hidden_classes) do
+                if class:find(pattern) then
+                    pcall(function()
+                        if actor:GetFullName() ~= keep_name then
+                            actor:SetActorHiddenInGame(true)
+                            actor:SetActorEnableCollision(false)
+                            count = count + 1
+                        end
+                    end)
+                    break
+                end
+            end
+        end
+    end
+    log("  hidden " .. count .. " actors of the original level")
+end
+
+local built_in -- the world the track was built in
+
+local function load_custom_track()
+    local controller = FindFirstOf("PlayerController")
+    if not valid(controller) or not valid(controller.Pawn) then
+        log("no pawn: press F10 while riding")
+        return
+    end
+    local world = controller:GetWorld()
+    local address = world:GetAddress()
+    if built_in == address then
+        log("already built in this level")
+        return
+    end
+    local started = os.clock()
+    local track = step("reading the track", load_track)
+    if not track then return end
+    log(string.format("  %s: %d x %d points over %.0f m", tostring(track.title), track.n, track.n, track.size / 100))
+    local at = controller.Pawn:K2_GetActorLocation()
+    local ahead = controller.Pawn:GetActorForwardVector()
+    local ground = step("building the ground", function() return build_ground(track, world, at, math.atan(ahead.Y, ahead.X)) end)
+    if not ground then return end
+    built_in = address
+    step("hiding the original level", function() hide_level(ground) end)
+    log(string.format("track loaded in %.1f s", os.clock() - started))
+end
+
+RegisterKeyBind(Key.F10, function()
+    ExecuteInGameThread(function()
+        log("F10 pressed")
+        local ok, problem = pcall(load_custom_track)
+        if not ok then log("track error: " .. tostring(problem)) end
+        log("F10 done")
+    end)
+end)
+
+---------------------------------------------------------------- 4. materials, for the next step (F11)
+
+RegisterKeyBind(Key.F11, function()
+    ExecuteInGameThread(function()
+        log("F11 pressed")
+        step("materials with texture inputs", function()
+            local listed = 0
+            for _, material in ipairs(FindAllOf("MaterialInstanceConstant") or {}) do
+                local names = {}
+                pcall(function()
+                    material.TextureParameterValues:ForEach(function(_, element)
+                        names[#names + 1] = element:get().ParameterInfo.Name:ToString()
+                    end)
+                end)
+                if #names > 0 and listed < 250 then
+                    listed = listed + 1
+                    log("  " .. material:GetFullName() .. "  [" .. table.concat(names, ", ") .. "]")
+                end
+            end
+        end)
+        local import = "/Script/Engine.KismetRenderingLibrary:ImportFileAsTexture2D"
+        log("  texture import available: " .. tostring(valid(StaticFindObject(import))))
+        log("F11 done")
+    end)
+end)
+
 log("ready")
