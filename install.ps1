@@ -77,5 +77,9 @@ foreach ($mod in Get-ChildItem (Join-Path $PSScriptRoot "mod") -Directory) {
 $list = Get-ChildItem (Join-Path $PSScriptRoot "mod") -Directory | ForEach-Object { "$($_.Name) : 1" }
 Set-Content (Join-Path $mods "mods.txt") $list -Encoding ascii
 if (Test-Path (Join-Path $mods "mods.json")) { Remove-Item (Join-Path $mods "mods.json") }
+# The tracks stay in this project's Mods folder; the mod is told where that is.
+$tracks = Join-Path $PSScriptRoot "Mods"
+New-Item -ItemType Directory -Force $tracks | Out-Null
+Set-Content (Join-Path $mods "MTGModTracks\mods_dir.txt") $tracks -Encoding ascii
 if (Test-Path $parked) { Move-Item $parked $proxy -Force }
 "Installed. Start the game with MotocrossTheGameSteam-Win64-Shipping.exe (Steam running)."

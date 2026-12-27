@@ -1,5 +1,5 @@
 // mtgconvert: turns an unpacked MX Bikes or MX Simulator track folder into the files the
-// Motocross The Game mod reads, under <game>\CustomTracks.
+// Motocross The Game mod reads, under the project's Mods folder.
 //
 // The ground, its picture, the objects, the start and the race line.
 #include <iostream>
@@ -210,11 +210,13 @@ void write(const fs::path& tracks, const std::string& name, const Ground& ground
               << "Wrote " << folder.string() << "\n";
 }
 
-std::string checkGame(const fs::path& folder)
+// The project's Mods folder (found from where the converter was built), or one beside the converter.
+fs::path modsFolder()
 {
     std::error_code error;
-    if (fs::is_regular_file(folder / "MotocrossTheGameSteam-Win64-Shipping.exe", error)) return "";
-    return "That folder does not contain the game's Shipping.exe.";
+    for (fs::path folder = exeFolder(); folder != folder.parent_path(); folder = folder.parent_path())
+        if (fs::is_regular_file(folder / "install.ps1", error)) return folder / "Mods";
+    return exeFolder() / "Mods";
 }
 
 } // namespace
@@ -223,9 +225,7 @@ int main(int argc, char** argv)
 {
     int status = 0;
     try {
-        const fs::path game = rememberedFolder(
-            "mtg_dir.txt", "Where is Motocross The Game's Win64 folder? (...\\MotocrossTheGame\\Binaries\\Win64)",
-            "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Motocross The Game\\MotocrossTheGame\\Binaries\\Win64", checkGame);
+        const fs::path mods = modsFolder();
         std::string track = argc > 1 ? argv[1] : "";
         if (track.empty()) {
             std::cout << "Track folder to convert, MX Bikes or MX Simulator (you can drag it onto this window):\n> " << std::flush;
@@ -242,10 +242,10 @@ int main(int argc, char** argv)
         std::cout << "Reading " << source.filename().string() << (bikes ? " (MX Bikes)\n" : " (MX Simulator)\n");
         const Quality& quality = askQuality();
         const std::string name = safeName(source.filename().string());
-        const fs::path target = game / "CustomTracks" / name;
+        const fs::path target = mods / name;
         fs::create_directories(target);
-        write(game / "CustomTracks", name, bikes ? fromMxBikes(source, quality, target) : fromMxSimulator(source, quality, target));
-        std::cout << "In the game, load any track and press F10 while riding.\n";
+        write(mods, name, bikes ? fromMxBikes(source, quality, target) : fromMxSimulator(source, quality, target));
+        std::cout << "Restart the game, pick the track in the list and press F10 while riding.\n";
     } catch (const std::exception& e) {
         std::cerr << "error: " << e.what() << "\n";
         status = 1;

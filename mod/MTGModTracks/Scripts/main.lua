@@ -1,17 +1,16 @@
 -- MTGModTracks: loads a converted MX Bikes or MX Simulator track into a Motocross The Game level.
 --
---   F10  build the track under the bike (ground, picture, objects), bring the start gate, hide the level
---   F7   put the track's race line in place of the level's, and record how timing gates are stored
+--   F10  build the track under you (ground, picture, objects, race line) and hide the level
+--   F6   in the main menu: record how the menu is put together, into menu.txt
 --   F8   try another material for the ground picture      F9  the same for see-through objects
+--
+-- Every track in the project's Mods folder gets an entry in the game's track list.
 --
 -- Every step is written to test.txt before it is tried, so a crash shows where it happened.
 -- This runs only when the game is started without Easy Anti-Cheat, and does not touch it.
 
 local here = debug.getinfo(1, "S").source:match("^@(.*)[/\\]Scripts[/\\][^/\\]+$") or "."
 local log_path = here .. "/test.txt"
--- <Win64>\CustomTracks, written by mtgconvert. The mod folder is <Win64>\ue4ss\Mods\MTGModTracks.
-local tracks_folder = here .. "/../../../CustomTracks"
-
 local function log(line)
     local file = io.open(log_path, "a")
     if file then
@@ -70,27 +69,105 @@ local function on_key(key, name, fn)
     end)
 end
 
+---------------------------------------------------------------- the game's data
+
+local function properties(struct)
+    local list = {}
+    pcall(function()
+        struct:ForEachProperty(function(property)
+            list[#list + 1] = { name = property:GetFName():ToString(), kind = property:GetClass():GetFName():ToString(),
+                                property = property }
+        end)
+    end)
+    return list
+end
+
+-- Calls visit(path, entry, container) for every value an object holds, going into structures.
+local function walk(object, visit)
+    local function look(container, struct, path, depth)
+        for _, p in ipairs(properties(struct)) do
+            local at = path .. p.name
+            if p.kind == "StructProperty" then
+                local inner = depth < 3 and try(function() return p.property:GetStruct() end)
+                local value = inner and try(function() return container[p.name] end)
+                if value then look(value, inner, at .. ".", depth + 1) end
+            else
+                visit(at, p, container)
+            end
+        end
+    end
+    local class = try(function() return object:GetClass() end)
+    local seen = 0
+    while class and valid(class) and seen < 6 do
+        look(object, class, "", 0)
+        class = try(function() return class:GetSuperStruct() end)
+        seen = seen + 1
+    end
+end
+
+---------------------------------------------------------------- the Mods folder
+
+-- install.ps1 writes the folder's path beside the mod.
+local mods_folder = (read_file(here .. "/mods_dir.txt") or ""):match("^%s*(.-)%s*$")
+if mods_folder == "" then mods_folder = here .. "/../../../Mods" end
+
+local function track_title(folder)
+    local text = read_file(folder .. "/track.txt")
+    return text and text:match("title=([^\r\n]*)")
+end
+
+local function find_tracks()
+    local found = {}
+    local function add(name)
+        local folder = mods_folder .. "/" .. name
+        local title = track_title(folder)
+        if title then
+            local row = "mod_" .. name:lower():gsub("[^%w]", "_")
+            found[#found + 1] = { name = name, folder = folder, title = title, row = row }
+        end
+    end
+    local ok, list = pcall(io.popen, 'dir /b /ad "' .. mods_folder:gsub("/", "\\") .. '" 2>nul')
+    if ok and list then
+        for name in list:lines() do add(name) end
+        list:close()
+    else
+        log("the Mods folder cannot be listed; only the last converted track is offered")
+        local current = read_file(mods_folder .. "/current.txt")
+        if current then add(current:match("^%s*(.-)%s*$")) end
+    end
+    return found
+end
+
+local tracks = find_tracks()
+log(#tracks .. " tracks in " .. mods_folder)
+
 ---------------------------------------------------------------- the track menu
 
 local table_path = "/Game/Core/StaticData/Track/DataTables/DT_Tracks_OriginalTracks.DT_Tracks_OriginalTracks"
-local row_name, source_row = "mods_test", "swedishmidsummercarnage"
+local source_row = "swedishmidsummercarnage" -- the level a track is built in
 
-local function add_menu_entry()
+local function add_menu_entries()
     -- A lookup by path, not a search, so it is harmless while something is loading.
-    local tracks = StaticFindObject(table_path)
-    if not valid(tracks) then return false end
-    local existing = tracks:FindRow(row_name)
-    if existing and valid(existing) then return true end
-    local source = tracks:FindRow(source_row)
+    local data = StaticFindObject(table_path)
+    if not valid(data) then return false end
+    local source = data:FindRow(source_row)
     if not source then return false end
-    tracks:AddRow(row_name, source)
-    tracks:FindRow(row_name).TrackTitle = FText("MOD TEST")
-    log("menu entry added, " .. #tracks .. " rows")
+    for _, track in ipairs(tracks) do
+        local existing = data:FindRow(track.row)
+        if not (existing and valid(existing)) then
+            data:AddRow(track.row, source)
+            local row = data:FindRow(track.row)
+            row.TrackTitle = FText(track.title)
+            -- Its own slug, so that the choice can be told apart once the level is loaded.
+            pcall(function() row.Slug = FName(track.row) end)
+            log("menu entry added: " .. track.title)
+        end
+    end
     return true
 end
 
 LoopInGameThreadWithDelay(3000, function()
-    local ok, done = pcall(add_menu_entry)
+    local ok, done = pcall(add_menu_entries)
     if not ok then
         log("menu entry error: " .. tostring(done))
         return true
@@ -98,15 +175,93 @@ LoopInGameThreadWithDelay(3000, function()
     return done
 end)
 
+-- The track picked in the menu, if the game still says which it was.
+local function chosen_track()
+    local by_row = {}
+    for _, track in ipairs(tracks) do by_row[track.row] = track end
+    for _, class in ipairs({ "MTGGameStateRaceBase", "GameInstance" }) do
+        local object = FindFirstOf(class)
+        if valid(object) then
+            local answer
+            walk(object, function(path, p, container)
+                if p.kind ~= "NameProperty" and p.kind ~= "StrProperty" then return end
+                local value = try(function() return container[p.name]:ToString() end)
+                if not value then return end
+                if path:lower():find("track") or path:lower():find("slug") then log("    " .. class .. " " .. path .. " = " .. value) end
+                answer = answer or by_row[value:lower()]
+            end)
+            if answer then return answer end
+        end
+    end
+end
+
+---------------------------------------------------------------- the menu's own data (F6)
+
+local function record_menu()
+    local path = here .. "/menu.txt"
+    local out = assert(io.open(path, "w"))
+    local function write(line)
+        out:write(line, "\n")
+        out:flush()
+    end
+    local seen = {}
+    local function text(value)
+        local kind = type(value)
+        if kind == "number" or kind == "boolean" or kind == "string" or value == nil then return tostring(value) end
+        return try(function() return value:ToString() end) or try(function() return value:GetFullName() end) or "?"
+    end
+    local dump
+    local function dump_object(object, indent)
+        local name = try(function() return object:GetFullName() end)
+        if not name or seen[name] or #indent > 12 then return end
+        seen[name] = true
+        write(indent .. name)
+        walk(object, function(at, p, container)
+            if p.kind:find("Delegate") or p.kind:find("Map") or p.kind:find("Set") or p.kind:find("Soft") then
+                write(indent .. "  ." .. at .. " (" .. p.kind .. ")")
+                return
+            end
+            write(indent .. "  ." .. at .. " (" .. p.kind .. ") ...")
+            local value = try(function() return container[p.name] end)
+            dump(value, indent .. "    ")
+        end)
+    end
+    dump = function(value, indent)
+        -- Only the menu's own objects are opened up; anything else is just named.
+        local class = try(function() return value:GetClass():GetFName():ToString() end)
+        if class and class:find("MenuEntry") then return dump_object(value, indent) end
+        if try(function() return value:GetArrayNum() end) then
+            write(indent .. "array of " .. value:GetArrayNum())
+            value:ForEach(function(_, element) dump(try(function() return element:get() end), indent .. "  ") end)
+            return
+        end
+        write(indent .. text(value))
+    end
+    for _, class in ipairs({ "MTGMenuEntryData", "MTGMainMenuScreenPanelMenuEntries" }) do
+        local found = FindAllOf(class) or {}
+        write("== " .. #found .. " of " .. class)
+        for _, object in ipairs(found) do dump_object(object, "") end
+    end
+    out:close()
+    log("  menu written to " .. path)
+end
+
+on_key(Key.F6, "F6", record_menu)
+
 ---------------------------------------------------------------- track files
 
 local function load_track()
-    local current = read_file(tracks_folder .. "/current.txt")
-    if not current then
-        log("no converted track: run mtgconvert first (looked in " .. tracks_folder .. ")")
-        return nil
+    local chosen = chosen_track()
+    local folder = chosen and chosen.folder
+    if not folder then
+        local current = read_file(mods_folder .. "/current.txt")
+        if not current then
+            log("no converted track: run mtgconvert first (looked in " .. mods_folder .. ")")
+            return nil
+        end
+        folder = mods_folder .. "/" .. current:match("^%s*(.-)%s*$")
+        log("  the game does not say which entry was picked: loading the last converted track")
     end
-    local folder = tracks_folder .. "/" .. current:match("^%s*(.-)%s*$")
     local text = read_file(folder .. "/track.txt")
     local data = read_file(folder .. "/heights.bin", "rb")
     if not text or not data then
@@ -416,45 +571,19 @@ end
 
 ---------------------------------------------------------------- F10: load the track
 
-local function properties(struct)
-    local list = {}
-    pcall(function()
-        struct:ForEachProperty(function(property)
-            list[#list + 1] = { name = property:GetFName():ToString(), kind = property:GetClass():GetFName():ToString(),
-                                property = property }
-        end)
-    end)
-    return list
-end
-
 -- Every "session type" value the game state holds, with the path it was found at.
 local function session_types()
     local found = {}
-    local function look(container, struct, path, depth)
-        for _, p in ipairs(properties(struct)) do
-            local at = path .. p.name
-            if p.kind == "StructProperty" and depth < 3 then
-                local inner = try(function() return p.property:GetStruct() end)
-                local value = try(function() return container[p.name] end)
-                if inner and value then look(value, inner, at .. ".", depth + 1) end
-            elseif p.kind == "EnumProperty" or p.kind == "ByteProperty" then
-                local enum = try(function() return p.property:GetEnum() end)
-                if enum and try(function() return enum:GetFullName():find("EMTGGameModeSessionType") end) then
-                    local name = try(function() return enum:GetNameByValue(container[p.name]):ToString() end)
-                    if name then found[#found + 1] = { path = at, name = name } end
-                end
-            end
-        end
-    end
     local game_state = FindFirstOf("MTGGameStateRaceBase")
     if not valid(game_state) then return found end
-    local class = try(function() return game_state:GetClass() end)
-    local seen = 0
-    while class and valid(class) and seen < 6 do
-        look(game_state, class, "", 0)
-        class = try(function() return class:GetSuperStruct() end)
-        seen = seen + 1
-    end
+    walk(game_state, function(path, p, container)
+        if p.kind ~= "EnumProperty" and p.kind ~= "ByteProperty" then return end
+        local enum = try(function() return p.property:GetEnum() end)
+        if enum and try(function() return enum:GetFullName():find("EMTGGameModeSessionType") end) then
+            local name = try(function() return enum:GetNameByValue(container[p.name]):ToString() end)
+            if name then found[#found + 1] = { path = path, name = name } end
+        end
+    end)
     return found
 end
 
