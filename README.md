@@ -1,54 +1,52 @@
 # MXS/MXB to MTG
 
-Loads **MX Simulator** and **MX Bikes** tracks into **Motocross The Game**.
+Play **MX Simulator** and **MX Bikes** tracks in **Motocross The Game**.
 
-## Where it stands
+## Set up (once)
 
-**Work in progress.** Motocross The Game has no custom track support, so this is a mod built from
-scratch.
-
-| Part | State |
-|---|---|
-| Entry per track in the track list, ground you can ride, ground colours | Working |
-| Objects and their textures | Being tested |
-| Race mode: track built with its start at the game's start gate | Being tested |
-| Race line replaced by the track's | Lap line working; start line not on every level |
-| Timing gates moved onto the track | Not done: they keep the level's distances |
-| A "Mods" category in the main menu | Not done: needs the menu's layout (F6) |
-| Sky | Not started |
-
-## Online play and anti-cheat
-
-The game uses Easy Anti-Cheat. This mod only works when the game is started **without** it, by running
-`MotocrossTheGameSteam-Win64-Shipping.exe` directly, offline. It does not bypass or imitate the
-anti-cheat. **Switch mods off before playing online** (`.\install.ps1 -Off`), or you risk a ban.
-
-## Try a track
-
-1. Close the game and install the mod: `powershell -ExecutionPolicy Bypass -File .\install.ps1`
-2. Run `mtgconvert.exe` and drag your MX Bikes or MX Simulator track folder onto it, then pick a
-   quality; Enter is original. The result goes into this project's `Mods` folder.
-3. Start Steam, then run `MotocrossTheGameSteam-Win64-Shipping.exe` from the game's `Binaries\Win64`.
-4. Every track in `Mods` is in the track list under its own name. Load one. For a race, press **F10**
-   while at the start gate; in freeride, stop the bike first. The game freezes while the track is built.
-
-| Key | What it does |
-|---|---|
-| F10 | Builds the track (race: starting at the gate; freeride: under your bike), sets its race line and hides the level |
-| F6 | In the main menu: records how the menu is put together (`menu.txt`) |
-| F8 | Tries another material on the ground, if its colours look wrong |
-| F9 | The same for see-through objects (trees, fences) |
-
-The log is in `Binaries\Win64\ue4ss\Mods\MTGModTracks\test.txt`. Objects have no collision.
-
-Build the converter with Visual Studio 2022 and CMake:
+Close the game. Right-click this folder, choose **Open in Terminal**, and run:
 
 ```
-cmake -S converter -B converter/build
-cmake --build converter/build --config Release
+powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-The mod loader is [UE4SS](https://github.com/UE4SS-RE/RE-UE4SS) (MIT licence), downloaded from its
-official release by the install script.
+## Add a track
+
+1. Run `converter\build\Release\mtgconvert.exe`.
+2. Drag the track's folder onto the window and press **Enter**.
+3. Press **Enter** again for original quality.
+
+The track is now in the `Mods` folder. Restart the game if it is open.
+
+## Play it
+
+1. Start Steam, then run `MotocrossTheGameSteam-Win64-Shipping.exe` in the game's
+   `MotocrossTheGame\Binaries\Win64` folder.
+2. In Single Race, Training or Private, choose **Mods**, then your track.
+3. When you are on the bike, press **F10** and wait. In freeride, stop the bike first.
+
+## Before playing online
+
+The game uses Easy Anti-Cheat. Mods are for offline play without it, and can get you banned online.
+Switch them off first:
+
+```
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -Off
+```
+
+Use `-On` to switch them back, or `-Uninstall` to remove them.
+
+## If something is wrong
+
+- **Wrong ground colours:** press **F8**. Wrong tree or fence look: **F9**.
+- **Anything else:** the log is `ue4ss\Mods\MTGModTracks\test.txt` in the game's `Win64` folder.
+
+Not working yet: timing gates, skies, and collision on objects.
 
 Only convert tracks you have permission to use. Locked or protected tracks are not supported.
+
+---
+
+To build the converter: Visual Studio 2022 and CMake, then `cmake -S converter -B converter/build` and
+`cmake --build converter/build --config Release`. The mod loader is
+[UE4SS](https://github.com/UE4SS-RE/RE-UE4SS) (MIT licence), downloaded by the install script.

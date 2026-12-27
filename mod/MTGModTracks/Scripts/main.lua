@@ -1,10 +1,9 @@
 -- MTGModTracks: loads a converted MX Bikes or MX Simulator track into a Motocross The Game level.
 --
 --   F10  build the track under you (ground, picture, objects, race line) and hide the level
---   F6   in the main menu: record how the menu is put together, into menu.txt
 --   F8   try another material for the ground picture      F9  the same for see-through objects
 --
--- Every track in the project's Mods folder gets an entry in the game's track list.
+-- The main menu gets a "Mods" event category listing every track in the project's Mods folder.
 --
 -- Every step is written to test.txt before it is tried, so a crash shows where it happened.
 -- This runs only when the game is started without Easy Anti-Cheat, and does not touch it.
@@ -141,149 +140,131 @@ end
 local tracks = find_tracks()
 log(#tracks .. " tracks in " .. mods_folder)
 
----------------------------------------------------------------- the track menu
+---------------------------------------------------------------- the "Mods" category in the main menu
 
+-- The menu is made of MTGMenuEntryData objects. A category (Motocross) leads to a track list, which
+-- shows the rows of a data table. "Mods" is a copy of the Motocross category leading to a copy of its
+-- track list, pointed at a table of our own.
+local menu = "/Game/Core/UI/Menu/_Datas/Events/"
+local lists = { -- the menu that holds the categories, its Motocross category, and that one's track list
+    { "Casual/DA_Casual_SingleRace", "Casual/Races/DA_Casual_Motocross", "Casual/Tracks/DA_Casual_OriginalTracks" },
+    { "Training/DA_Events_Training", "Training/Races/DA_Training_Motocross", "Training/Tracks/DA_Training_OriginalTracks" },
+    { "Private/DA_Events_Private", "Private/Races/DA_Private_Motocross", "Private/Tracks/DA_Private_OriginalTracks" },
+}
 local table_path = "/Game/Core/StaticData/Track/DataTables/DT_Tracks_OriginalTracks.DT_Tracks_OriginalTracks"
-local source_row = "swedishmidsummercarnage" -- the level a track is built in
+local source_row = "swedishmidsummercarnage" -- the level a mod track is built in
 
-local function add_menu_entries()
-    -- A lookup by path, not a search, so it is harmless while something is loading.
-    local data = StaticFindObject(table_path)
-    if not valid(data) then return false end
-    local source = data:FindRow(source_row)
-    if not source then return false end
+local function asset(path)
+    local name = path:match("[^/]+$")
+    local object = StaticFindObject(menu .. path .. "." .. name)
+    return valid(object) and object or nil
+end
+
+local made = 0
+local function copy_of(template, name)
+    made = made + 1
+    local object = StaticConstructObject(template:GetClass(), template:GetOuter(), FName(name .. "_" .. made),
+        0, 0, false, false, template)
+    assert(valid(object), "could not create " .. name)
+    return object
+end
+
+local function new_track_table()
+    local source = StaticFindObject(table_path)
+    assert(valid(source), "the game's track table is not loaded")
+    local first = source:FindRow(source_row)
+    assert(first, "the track to copy is missing")
+    local data = copy_of(source, "DT_Tracks_Mods")
+    if not valid(data.RowStruct) then data.RowStruct = source.RowStruct end
     for _, track in ipairs(tracks) do
-        local existing = data:FindRow(track.row)
-        if not (existing and valid(existing)) then
-            data:AddRow(track.row, source)
-            local row = data:FindRow(track.row)
-            row.TrackTitle = FText(track.title)
-            -- Its own slug, so that the choice can be told apart once the level is loaded.
-            pcall(function() row.Slug = FName(track.row) end)
-            log("menu entry added: " .. track.title)
-        end
+        -- The slug stays the copied track's, so the game loads that level as usual.
+        data:AddRow(track.row, first)
+        data:FindRow(track.row).TrackTitle = FText(track.title)
     end
-    return true
+    return data
 end
 
-LoopInGameThreadWithDelay(3000, function()
-    local ok, done = pcall(add_menu_entries)
-    if not ok then
-        log("menu entry error: " .. tostring(done))
-        return true
-    end
-    return done
-end)
-
--- The track picked in the menu, if the game still says which it was.
-local function chosen_track()
-    local by_row = {}
-    for _, track in ipairs(tracks) do by_row[track.row] = track end
-    for _, class in ipairs({ "MTGGameStateRaceBase", "GameInstance" }) do
-        local object = FindFirstOf(class)
-        if valid(object) then
-            local answer
-            walk(object, function(path, p, container)
-                if p.kind ~= "NameProperty" and p.kind ~= "StrProperty" then return end
-                local value = try(function() return container[p.name]:ToString() end)
-                if not value then return end
-                if path:lower():find("track") or path:lower():find("slug") then log("    " .. class .. " " .. path .. " = " .. value) end
-                answer = answer or by_row[value:lower()]
-            end)
-            if answer then return answer end
-        end
-    end
+local function array_list(array)
+    local list = {}
+    array:ForEach(function(_, element) list[#list + 1] = element:get() end)
+    return list
 end
 
----------------------------------------------------------------- the menu's own data (F6)
-
-local function record_menu()
-    local path = here .. "/menu.txt"
-    local out = assert(io.open(path, "w"))
-    local function write(line)
-        out:write(line, "\n")
-        out:flush()
+-- Sets an array of objects, and checks that it took.
+local function set_array(owner, field, values)
+    pcall(function() owner[field] = values end)
+    if owner[field]:GetArrayNum() ~= #values then
+        for i, value in ipairs(values) do owner[field][i] = value end
     end
-    -- Each value is read according to its declared type: asking an empty object reference for
-    -- anything, its name included, crashes the game.
-    local seen = {}
-    local dump_object, dump_value
+    assert(owner[field]:GetArrayNum() == #values, "the menu list could not be changed")
+end
 
-    local function kind_of(property)
-        return try(function() return property:GetClass():GetFName():ToString() end, "?")
+local function add_category(parent_path, category_path, list_path)
+    local parent, category, list = asset(parent_path), asset(category_path), asset(list_path)
+    if not (parent and category and list) then return end
+    local entries = array_list(parent.LinkedDataAssets)
+    for _, entry in ipairs(entries) do
+        if valid(entry) and entry:GetFullName():find("DA_Mods") then return end
     end
 
-    dump_value = function(value, kind, property, indent, depth)
-        if kind == "BoolProperty" or kind == "IntProperty" or kind == "FloatProperty" or kind == "DoubleProperty"
-            or kind == "ByteProperty" or kind == "EnumProperty" then
-            write(indent .. tostring(value))
-        elseif kind == "NameProperty" or kind == "TextProperty" or kind == "StrProperty" then
-            write(indent .. tostring(try(function() return value:ToString() end)))
-        elseif kind == "ObjectProperty" or kind == "ClassProperty" then
-            if not valid(value) then
-                write(indent .. "none")
-                return
-            end
-            local class = try(function() return value:GetClass():GetFName():ToString() end, "")
-            if class:find("MenuEntry") then
-                dump_object(value, indent, depth + 1)
-            else
-                write(indent .. class .. " " .. try(function() return value:GetFullName() end, "?"))
-            end
-        elseif kind == "ArrayProperty" then
-            local inner = try(function() return property:GetInner() end)
-            local count = try(function() return value:GetArrayNum() end)
-            if not inner or not count then return end
-            local inner_kind = kind_of(inner)
-            write(indent .. "array of " .. count .. " " .. inner_kind)
-            if count == 0 or depth > 8 then return end
-            pcall(function()
-                value:ForEach(function(index, element)
-                    write(indent .. " [" .. index .. "]")
-                    dump_value(try(function() return element:get() end), inner_kind, inner, indent .. "    ", depth + 1)
-                end)
-            end)
-        elseif kind == "StructProperty" then
-            local struct = try(function() return property:GetStruct() end)
-            if not struct or value == nil or depth > 8 then return end
-            for _, p in ipairs(properties(struct)) do
-                write(indent .. "." .. p.name .. " (" .. p.kind .. ") ...")
-                dump_value(try(function() return value[p.name] end), p.kind, p.property, indent .. "    ", depth + 1)
+    local our_list = copy_of(list, "DA_Mods_Tracks")
+    our_list.EntryId = FName("ModTracks")
+    our_list.PrimaryLabel = FText("Mod Tracks")
+    our_list.LinkedDataTable = new_track_table()
+
+    local ours = copy_of(category, "DA_Mods")
+    ours.EntryId = FName("Mods")
+    ours.PrimaryLabel = FText("Mods")
+    set_array(ours, "LinkedDataAssets", { our_list })
+
+    entries[#entries + 1] = ours
+    set_array(parent, "LinkedDataAssets", entries)
+    log("Mods category added to " .. parent_path)
+end
+
+local problems = {}
+if #tracks > 0 then
+    -- Looked at again every few seconds, because returning to the menu can load it afresh. These are
+    -- lookups by path, not searches, so they are harmless while something is loading.
+    LoopInGameThreadWithDelay(2000, function()
+        for _, paths in ipairs(lists) do
+            local ok, problem = pcall(add_category, paths[1], paths[2], paths[3])
+            if not ok and not problems[tostring(problem)] then
+                problems[tostring(problem)] = true
+                log("menu error: " .. tostring(problem))
             end
         end
-    end
+        return false
+    end)
+end
 
-    dump_object = function(object, indent, depth)
-        local name = try(function() return object:GetFullName() end)
-        if not name then return end
-        write(indent .. name)
-        if seen[name] or depth > 4 then return end
-        seen[name] = true
-        walk(object, function(at, p, container)
-            write(indent .. "  ." .. at .. " (" .. p.kind .. ") ...")
-            if p.kind:find("Delegate") or p.kind:find("Map") or p.kind:find("Set") or p.kind:find("Soft") then return end
-            dump_value(try(function() return container[p.name] end), p.kind, p.property, indent .. "    ", depth)
+-- Which mod track was clicked. The level loads the same for all of them, so this is how they differ.
+local picked
+local function note_choice(object)
+    local title = try(function() return object.LevelDatas.TrackTitle:ToString() end)
+    if not title or title == "" then return end
+    picked = nil
+    for _, track in ipairs(tracks) do
+        if track.title == title then picked = track end
+    end
+    log("picked in the menu: " .. title .. (picked and " (a mod track)" or ""))
+end
+
+for _, name in ipairs({ "/Script/MotocrossTheGame.MTGMenuEntryData:Activate",
+                        "/Script/MotocrossTheGame.MTGMenuEntryAction:Execute" }) do
+    local ok = pcall(RegisterHook, name, function(context, first)
+        pcall(function()
+            note_choice(context:get())
+            if first then note_choice(first:get()) end
         end)
-    end
-
-    for _, class in ipairs({ "MTGMenuEntryData", "MTGMainMenuScreenPanelMenuEntries" }) do
-        local found = FindAllOf(class) or {}
-        write("== " .. #found .. " of " .. class)
-        for _, object in ipairs(found) do
-            if valid(object) then dump_object(object, "", 0) end
-        end
-    end
-    out:close()
-    log("  menu written to " .. path)
+    end)
+    log((ok and "watching " or "cannot watch ") .. name)
 end
-
-on_key(Key.F6, "F6", record_menu)
 
 ---------------------------------------------------------------- track files
 
 local function load_track()
-    local chosen = chosen_track()
-    local folder = chosen and chosen.folder
+    local folder = picked and picked.folder
     if not folder then
         local current = read_file(mods_folder .. "/current.txt")
         if not current then
@@ -291,7 +272,7 @@ local function load_track()
             return nil
         end
         folder = mods_folder .. "/" .. current:match("^%s*(.-)%s*$")
-        log("  the game does not say which entry was picked: loading the last converted track")
+        log("  no mod track was picked in the menu: loading the last converted one")
     end
     local text = read_file(folder .. "/track.txt")
     local data = read_file(folder .. "/heights.bin", "rb")
