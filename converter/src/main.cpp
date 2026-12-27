@@ -1,10 +1,13 @@
 // mtgconvert: turns an MX Bikes or MX Simulator track folder into the files the Motocross The Game
 // mod reads: the ground, its picture, the objects, the start and the race line. The mod runs it.
 //
-//   mtgconvert --list <Mods>                   one line per track: folder, title, name in the cache
-//   mtgconvert --convert <track> <cache>       converts, unless the cache is already up to date
+//   mtgconvert --prepare <Mods> <cache>        converts whatever is new, then prints one line per
+//                                              track: title, source folder, converted folder
+//   mtgconvert --convert <track> <cache>       converts again if the track has changed
 #include <iostream>
+#include <set>
 
+#include "archive.hpp"
 #include "assets.hpp"
 #include "common.hpp"
 #include "ground.hpp"
@@ -251,24 +254,8 @@ const Quality& chosenQuality(const fs::path& mods)
     return QUALITIES[0];
 }
 
-void list(const fs::path& mods)
+void convert(const fs::path& source, const fs::path& cache, const Quality& quality)
 {
-    for (const auto& entry : fs::directory_iterator(mods)) {
-        try {
-            if (!entry.is_directory()) continue;
-            const bool bikes = isBikes(entry.path());
-            if (!bikes && !fs::is_regular_file(entry.path() / "terrain.hf")) continue;
-            const std::string folder = entry.path().filename().string();
-            std::cout << folder << '\t' << trackTitle(entry.path(), bikes) << '\t' << safeName(folder) << '\n';
-        } catch (const std::exception& e) {
-            std::cerr << "skipped a folder: " << e.what() << "\n";
-        }
-    }
-}
-
-void convert(const fs::path& source, const fs::path& cache)
-{
-    const Quality& quality = chosenQuality(source.parent_path());
     const std::string name = safeName(source.filename().string());
     const fs::path target = cache / name;
     const std::string stamp = signature(source, quality);
@@ -285,16 +272,92 @@ void convert(const fs::path& source, const fs::path& cache)
     writeText(target / "source.txt", stamp);
 }
 
+bool isSource(const fs::path& folder) { return isBikes(folder) || fs::is_regular_file(folder / "terrain.hf"); }
+
+// The folder holding the track's files: the given one, or one a few levels down inside it.
+fs::path findSource(const fs::path& folder)
+{
+    if (isSource(folder)) return folder;
+    for (auto it = fs::recursive_directory_iterator(folder); it != fs::recursive_directory_iterator(); ++it) {
+        if (it.depth() > 3) it.disable_recursion_pending();
+        if (it->is_directory() && isSource(it->path())) return it->path();
+    }
+    return {};
+}
+
+// Unpacks an archive into the cache, once. The folder of the track inside, or nothing.
+fs::path unpack(const fs::path& archive, const fs::path& cache)
+{
+    const fs::path folder = cache / "unpacked" / safeName(archive.stem().string());
+    const std::string stamp = std::to_string(fs::file_size(archive)) + " "
+                              + std::to_string(fs::last_write_time(archive).time_since_epoch().count()) + "\n";
+    if (!fs::is_regular_file(folder / "archive.txt") || readText(folder / "archive.txt") != stamp) {
+        if (!isOpenZip(archive)) {
+            std::cerr << "Skipped " << archive.filename().string() << ": it is locked, encrypted or not a zip.\n";
+            return {};
+        }
+        std::cerr << "Unpacking " << archive.filename().string() << "...\n";
+        fs::remove_all(folder);
+        fs::create_directories(folder);
+        if (!unzip(archive, folder)) fail("could not unpack " + archive.filename().string());
+        writeText(folder / "archive.txt", stamp);
+    }
+    return findSource(folder);
+}
+
+// Everything in Mods that can be played: track folders, archives of them, and folders already converted.
+void prepare(const fs::path& mods, const fs::path& cache)
+{
+    const Quality& quality = chosenQuality(mods);
+    std::set<std::string> used;
+    for (const auto& entry : fs::directory_iterator(mods)) {
+        try {
+            fs::path source;
+            const std::string extension = lower(entry.path().extension().string());
+            if (entry.is_directory()) {
+                if (fs::is_regular_file(entry.path() / "heights.bin") && fs::is_regular_file(entry.path() / "track.txt")) {
+                    std::string title = readText(entry.path() / "track.txt");
+                    title = title.rfind("title=", 0) == 0 ? title.substr(6, title.find_first_of("\r\n") - 6)
+                                                        : entry.path().filename().string();
+                    if (used.insert(safeName(entry.path().filename().string())).second)
+                        std::cout << title << "\t\t" << entry.path().string() << '\n';
+                    continue;
+                }
+                source = findSource(entry.path());
+            } else if (extension == ".zip" || extension == ".pkz") {
+                source = unpack(entry.path(), cache);
+            }
+            // a folder and its archive side by side are one track
+            if (source.empty() || !used.insert(safeName(source.filename().string())).second) continue;
+            const std::string title = trackTitle(source, isBikes(source));
+            // conversion's own messages go to the console window, not into the list
+            std::streambuf* const output = std::cout.rdbuf(std::cerr.rdbuf());
+            try {
+                convert(source, cache, quality);
+            } catch (...) {
+                std::cout.rdbuf(output);
+                throw;
+            }
+            std::cout.rdbuf(output);
+            std::cout << title << '\t' << source.string() << '\t' << (cache / safeName(source.filename().string())).string() << '\n';
+        } catch (const std::exception& e) {
+            std::cerr << "Skipped " << entry.path().filename().string() << ": " << e.what() << "\n";
+        }
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv)
 {
     try {
         const std::string command = argc > 1 ? argv[1] : "";
-        if (command == "--list" && argc == 3) {
-            list(fs::path(argv[2]));
+        if (command == "--prepare" && argc == 4) {
+            prepare(fs::path(argv[2]).lexically_normal(), fs::path(argv[3]));
         } else if (command == "--convert" && argc == 4) {
-            convert(fs::path(argv[2]).lexically_normal(), fs::path(argv[3]));
+            // the quality is chosen in Mods, the source's folder or above it (an unpacked archive's is in the cache)
+            const fs::path source = fs::path(argv[2]).lexically_normal(), cache = fs::path(argv[3]);
+            convert(source, cache, chosenQuality(cache.parent_path() / "Mods"));
         } else {
             std::cout << "Nothing to run by hand: put track folders in the Mods folder and start the game.\n"
                          "Press Enter to close." << std::flush;

@@ -12,14 +12,18 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 
 ## Add a track
 
-Copy the track's folder, just as MX Bikes or MX Simulator has it, into the `Mods` folder here. Then
-restart the game. That is all.
+Put it in the `Mods` folder here and start the game. That is all.
 
-The track is converted the first time you load it, which can take a few minutes. A console window
-shows while that happens. Later loads are quick.
+Any of these work:
 
-Only unpacked folders work (not `.pkz` or `.zip`). For faster loading, make a file `Mods\quality.txt`
-containing `medium` or `low`.
+- a track folder from MX Bikes or MX Simulator
+- the `.zip` or `.pkz` you downloaded (locked or encrypted ones are skipped)
+- a track that is already converted
+
+New tracks are converted when the game starts, in a window that closes by itself. It can take a few
+minutes. Converted tracks are saved, so this happens only once.
+
+For faster loading, make a file `Mods\quality.txt` containing `medium` or `low`.
 
 ## Play it
 

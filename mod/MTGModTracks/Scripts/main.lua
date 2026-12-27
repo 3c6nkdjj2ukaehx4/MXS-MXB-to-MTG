@@ -128,18 +128,20 @@ local function run_converter(arguments)
     return lines, pipe:close()
 end
 
+-- Also converts whatever is new, which the converter shows in its own window.
 local function find_tracks()
     local found = {}
-    local ok, lines = pcall(run_converter, '--list "' .. mods_folder:gsub("/", "\\") .. '"')
+    local ok, lines = pcall(run_converter, '--prepare "' .. mods_folder:gsub("/", "\\") .. '" "' .. cache_folder .. '"')
     if not ok then
         log("the converter cannot be run: " .. tostring(lines))
         return found
     end
     for _, line in ipairs(lines) do
-        local name, title, cached = line:match("^([^\t]+)\t([^\t]*)\t([^\t\r]+)")
-        if name then
-            found[#found + 1] = { name = name, title = title, source = mods_folder:gsub("/", "\\") .. "\\" .. name,
-                                  folder = cache_folder .. "\\" .. cached, row = "mod_" .. cached:lower():gsub("[^%w]", "_") }
+        local title, source, folder = line:match("^([^\t]*)\t([^\t]*)\t([^\t\r]+)")
+        if folder then
+            local name = folder:match("[^\\/]+$")
+            found[#found + 1] = { title = title, source = source, folder = folder,
+                                  row = "mod_" .. name:lower():gsub("[^%w]", "_") }
         end
     end
     return found
@@ -275,12 +277,15 @@ local function load_track()
         log("pick a track under Mods first")
         return nil
     end
-    -- Every time: it returns at once unless the track, or the quality, has changed.
-    local lines, converted = run_converter('--convert "' .. picked.source .. '" "' .. cache_folder .. '"')
-    for _, line in ipairs(lines) do log("  converter: " .. line) end
-    if not converted then
-        log("  the track could not be converted")
-        return nil
+    -- Every time: it returns at once unless the track, or the quality, has changed. A track that was
+    -- put in Mods already converted has no source.
+    if picked.source ~= "" then
+        local lines, converted = run_converter('--convert "' .. picked.source .. '" "' .. cache_folder .. '"')
+        for _, line in ipairs(lines) do log("  converter: " .. line) end
+        if not converted then
+            log("  the track could not be converted")
+            return nil
+        end
     end
     local folder = picked.folder
     local text = read_file(folder .. "/track.txt")
