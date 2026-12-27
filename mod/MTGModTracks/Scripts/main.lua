@@ -1,9 +1,10 @@
 -- MTGModTracks: loads a converted MX Bikes or MX Simulator track into a Motocross The Game level.
 --
---   F10  build the track under you (ground, picture, objects, race line) and hide the level
---   F8   try another material for the ground picture      F9  the same for see-through objects
+--   F7   try other lighting on trees     F8  another ground material     F9  another tree material
+--   F10  build the track by hand, if it did not happen by itself
 --
--- The main menu gets a "Mods" event category listing every track in the project's Mods folder.
+-- The main menu gets a "Mods" event category listing every track in the project's Mods folder. A track
+-- picked there is built by itself as soon as the rider appears.
 --
 -- Every step is written to test.txt before it is tried, so a crash shows where it happened.
 -- This runs only when the game is started without Easy Anti-Cheat, and does not touch it.
@@ -395,13 +396,15 @@ end
 -- A borrowed material brings its own surface-detail maps (a leaf's veins, a sign's relief), which show
 -- through on another picture. They are replaced by a flat one.
 local flat_detail
+-- For leaves: the flat map in two kinds (F7), or false for the material's own map.
+local leaf_details, leaf_choice = { false }, 1
 local detail_inputs = { "NRM", "N", "NAO" }
 
-local function painted(mesh, section, material, input, picture)
+local function painted(mesh, section, material, input, picture, detail)
     local instance = mesh:CreateDynamicMaterialInstance(section, material, FName("None"))
     instance:SetTextureParameterValue(FName(input), picture)
-    if flat_detail then
-        for _, name in ipairs(detail_inputs) do instance:SetTextureParameterValue(FName(name), flat_detail) end
+    if detail then
+        for _, name in ipairs(detail_inputs) do instance:SetTextureParameterValue(FName(name), detail) end
     end
     return instance
 end
@@ -413,7 +416,7 @@ local loaded -- the track in the current level
 local function paint_ground()
     local entry = opaque.list[opaque.chosen]
     log(string.format("ground material %d of %d: %s", opaque.chosen, #opaque.list, entry.material:GetFullName()))
-    local instance = painted(loaded.ground, 0, entry.material, opaque.input, loaded.ground_picture)
+    local instance = painted(loaded.ground, 0, entry.material, opaque.input, loaded.ground_picture, flat_detail)
     for section = 1, loaded.sections - 1 do loaded.ground:SetMaterial(section, instance) end
 end
 
@@ -421,7 +424,7 @@ local function paint_cutouts()
     local entry = cutout.list[cutout.chosen]
     log(string.format("see-through material %d of %d: %s", cutout.chosen, #cutout.list, entry.material:GetFullName()))
     for _, object in ipairs(loaded.cutouts) do
-        painted(object.mesh, 0, entry.material, cutout.input, object.picture)
+        painted(object.mesh, 0, entry.material, cutout.input, object.picture, leaf_details[leaf_choice] or nil)
     end
 end
 
@@ -485,6 +488,55 @@ local function build_ground(track, world, place)
     return { actor, unseen }, shown, chunks * chunks
 end
 
+-- Leaves and fences are seen from both sides. Two faces in the very same place fight each other, and
+-- the one turned away is shaded as unlit. So each face gets one copy per side, a little apart, and all
+-- are lit from above, like the ground under them.
+local function two_sided(vertices, uvs, triangles)
+    local count = #vertices
+    local seen, faces, out_of = {}, {}, {}
+    for i = 1, #triangles, 3 do
+        local a, b, c = triangles[i], triangles[i + 1], triangles[i + 2]
+        local low, high = math.min(a, b, c), math.max(a, b, c)
+        local key = low + (a + b + c - low - high) * 0x100000 + high * 0x10000000000
+        if not seen[key] then
+            seen[key] = true
+            faces[#faces + 1] = a
+            faces[#faces + 1] = b
+            faces[#faces + 1] = c
+            local p, q, r = vertices[a + 1], vertices[b + 1], vertices[c + 1]
+            local ux, uy, uz = q.X - p.X, q.Y - p.Y, q.Z - p.Z
+            local vx, vy, vz = r.X - p.X, r.Y - p.Y, r.Z - p.Z
+            -- the engine's front is the side this points to
+            local x, y, z = uz * vy - uy * vz, ux * vz - uz * vx, uy * vx - ux * vy
+            for _, index in ipairs({ a, b, c }) do
+                local sum = out_of[index] or { 0, 0, 0 }
+                sum[1], sum[2], sum[3] = sum[1] + x, sum[2] + y, sum[3] + z
+                out_of[index] = sum
+            end
+        end
+    end
+    local positions, normals, coordinates, indices = {}, {}, {}, {}
+    local up = { X = 0, Y = 0, Z = 1 }
+    for i = 1, count do
+        local v, d = vertices[i], out_of[i - 1] or { 0, 0, 0 }
+        local length = math.sqrt(d[1] * d[1] + d[2] * d[2] + d[3] * d[3])
+        local step_out = length > 0 and 0.5 / length or 0
+        local x, y, z = d[1] * step_out, d[2] * step_out, d[3] * step_out
+        positions[i] = { X = v.X + x, Y = v.Y + y, Z = v.Z + z }
+        positions[i + count] = { X = v.X - x, Y = v.Y - y, Z = v.Z - z }
+        normals[i], normals[i + count] = up, up
+        coordinates[i], coordinates[i + count] = uvs[i], uvs[i]
+    end
+    local n = 0
+    for i = 1, #faces, 3 do
+        local a, b, c = faces[i], faces[i + 1], faces[i + 2]
+        indices[n + 1], indices[n + 2], indices[n + 3] = a, b, c
+        indices[n + 4], indices[n + 5], indices[n + 6] = a + count, c + count, b + count
+        n = n + 6
+    end
+    return positions, normals, coordinates, indices
+end
+
 -- The objects: one mesh per file in the track's assets folder. They have no collision.
 local function build_objects(track, world, place)
     local folder = track.folder .. "/assets/"
@@ -516,6 +568,7 @@ local function build_objects(track, world, place)
             triangles[i] = unpack("<I4", data, at)
             at = at + 4
         end
+        if part.see_through then vertices, normals, uvs, triangles = two_sided(vertices, uvs, triangles) end
         local mesh = new_mesh(actor)
         mesh:SetCollisionEnabled(0)
         add_section(mesh, 0, vertices, triangles, normals, uvs, false)
@@ -528,7 +581,9 @@ local function build_objects(track, world, place)
         if picture then
             local kind = part.see_through and cutout or opaque
             if #kind.list > 0 then
-                painted(mesh, 0, kind.list[kind.chosen].material, kind.input, picture)
+                local detail = flat_detail
+                if part.see_through then detail = leaf_details[leaf_choice] or nil end
+                painted(mesh, 0, kind.list[kind.chosen].material, kind.input, picture, detail)
                 if part.see_through then cutouts[#cutouts + 1] = { mesh = mesh, picture = picture } end
             end
         end
@@ -639,7 +694,7 @@ local function load_custom_track()
     local pawn = controller.Pawn
     local world = controller:GetWorld()
     local address = world:GetAddress()
-    if loaded and loaded.address == address then
+    if loaded and loaded.address == address and valid(loaded.ground) then
         log("already built in this level")
         return
     end
@@ -677,6 +732,7 @@ local function load_custom_track()
     step("building the ground", function() ours, state.ground, state.sections = build_ground(track, world, place) end)
     if not ours then return end
     loaded = state
+    state.ours = ours
 
     step("listing materials", function()
         opaque.list = find_materials(opaque.input, { "sign", "banner", "mule", "barrel", "pallet", "bales" })
@@ -687,6 +743,8 @@ local function load_custom_track()
     step("loading the flat detail map", function()
         flat_detail = import_picture(world, here .. "/Scripts/flat_normal.png")
         assert(flat_detail, "it did not load")
+        local leaf = import_picture(world, here .. "/Scripts/flat_leaf.png")
+        leaf_details, leaf_choice = { leaf or flat_detail, flat_detail, false }, 1
     end)
     step("painting the ground", function()
         state.ground_picture = import_picture(world, track.folder .. "/ground.png")
@@ -783,8 +841,49 @@ local function replace_line()
     step("remaking the first lap line", function() spline:GenerateFirstLapSpline() end)
 end
 
-on_key(Key.F10, "F10", function()
+local function build_everything()
     if load_custom_track() then replace_line() end
+end
+
+on_key(Key.F10, "F10", build_everything)
+
+---------------------------------------------------------------- loading by itself
+
+local waited -- seconds since the rider appeared, while there is something left to do
+local hide_again
+
+local hooked = pcall(RegisterHook, "/Script/Engine.PlayerController:ClientRestart", function()
+    if picked then waited, hide_again = 0, nil end
+end)
+log(hooked and "watching for the rider" or "cannot watch for the rider: press F10")
+
+LoopInGameThreadWithDelay(1000, function()
+    if not waited then return false end
+    waited = waited + 1
+    if waited < 2 then return false end -- let the level finish appearing
+    local ok, problem = pcall(function()
+        if hide_again then
+            -- parts of the level can arrive after the rider does
+            if waited >= hide_again then
+                step("hiding what arrived late", function() hide_level(loaded.ours) end)
+                waited, hide_again = nil, nil
+            end
+            return
+        end
+        local controller = FindFirstOf("PlayerController")
+        if valid(controller) and valid(controller.Pawn) and valid(FindFirstOf("MTGTrackSpline")) then
+            log("the rider is here: building " .. picked.title)
+            build_everything()
+            if loaded then hide_again = waited + 6 else waited = nil end
+        elseif waited > 90 then
+            waited = nil
+        end
+    end)
+    if not ok then
+        log("automatic loading failed: " .. tostring(problem))
+        waited, hide_again = nil, nil
+    end
+    return false
 end)
 
 ---------------------------------------------------------------- F8, F9: other materials (F11 is the game's full screen)
@@ -798,6 +897,12 @@ local function next_material(kind, paint)
     paint()
 end
 
+on_key(Key.F7, "F7", function()
+    if not loaded then return end
+    leaf_choice = leaf_choice % #leaf_details + 1
+    log("tree lighting " .. leaf_choice .. " of " .. #leaf_details)
+    paint_cutouts()
+end)
 on_key(Key.F8, "F8", function() next_material(opaque, paint_ground) end)
 on_key(Key.F9, "F9", function() next_material(cutout, paint_cutouts) end)
 

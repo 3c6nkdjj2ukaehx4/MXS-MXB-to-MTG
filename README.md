@@ -23,7 +23,8 @@ The track is now in the `Mods` folder. Restart the game if it is open.
 1. Start Steam, then run `MotocrossTheGameSteam-Win64-Shipping.exe` in the game's
    `MotocrossTheGame\Binaries\Win64` folder.
 2. In Single Race, Training or Private, choose **Mods**, then your track.
-3. When you are on the bike, press **F10** and wait. In freeride, stop the bike first.
+3. The track builds by itself once you are on the bike. The game freezes for a few seconds while it
+   does. If nothing happens, press **F10**.
 
 ## Before playing online
 
@@ -38,7 +39,8 @@ Use `-On` to switch them back, or `-Uninstall` to remove them.
 
 ## If something is wrong
 
-- **Wrong ground colours:** press **F8**. Wrong tree or fence look: **F9**.
+- **Trees too dark:** press **F7** to try other lighting. Wrong tree or fence look: **F9**.
+- **Wrong ground colours:** press **F8**.
 - **Anything else:** the log is `ue4ss\Mods\MTGModTracks\test.txt` in the game's `Win64` folder.
 
 Not working yet: timing gates, skies, and collision on objects.
