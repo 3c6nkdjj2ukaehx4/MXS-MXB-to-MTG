@@ -27,10 +27,11 @@ From its executable and UE4SS's log (the running game reports Unreal Engine 5.8)
 - A `ProceduralMeshComponent` added with `AddComponentByClass`, using its triangles for collision, can be
   ridden on.
 
+- Objects use the game's materials: `CR/CA` inputs (roughness in alpha) for solid ones, `C/CA` (cut-out in
+  alpha) for see-through ones.
+
 ## Open questions
 
 - Is the original ground gone for good once its heightfield collision components are destroyed?
 - What surface type does the bike physics assume on a built mesh?
-- This game's materials take base colour in a texture parameter `CR/CA` (normal in `NRM` or `N`). Which one
-  suits a stretched ground picture best?
-- Do laps, resets and the start gate follow a replaced race line?
+- What does `FMTGTrackSplineGateInfo` hold, and do laps and resets follow a replaced race line?

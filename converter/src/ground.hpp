@@ -6,25 +6,22 @@
 #include "mxb_scenery.hpp"
 #include "mxs_scenery.hpp"
 
-constexpr int GROUND_PIXELS = 4096;
 
 // MX Bikes paints the ground from layers kept in the .map. `extent`: width of the square in metres.
-inline Image groundFromMap(const fs::path& mapFile, double extent)
+inline Image groundFromMap(const MapFile& map, double extent, int size)
 {
-    const MapFile map = MapReader::read(mapFile);
     if (map.layers.empty()) return Image();
-    return GroundPainter(map, extent, GROUND_PIXELS).piece(0, 0, GROUND_PIXELS);
+    return GroundPainter(map, extent, size).piece(0, 0, size);
 }
 
 // MX Simulator builds the ground from a picture per ground type, with decals painted on top.
-inline Image groundFromTiles(const MxsTrack& track, const fs::path& source)
+inline Image groundFromTiles(const MxsTrack& track, const fs::path& source, int size)
 {
     const uint8_t fallback[4][3] = {{146, 108, 72}, {196, 168, 112}, {132, 126, 118}, {86, 120, 56}};
     struct Tile {
         Image picture;
         int fallback = 0;
     };
-    const int size = GROUND_PIXELS;
     // As in the game, one copy of a tile picture covers two height cells.
     const double repeat = 2 * track.size / (track.heights.width - 1); // feet
     const int across = std::max(1, static_cast<int>(std::ceil(size * repeat / track.size)));

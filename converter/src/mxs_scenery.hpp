@@ -187,6 +187,13 @@ public:
 
     bool empty() const { return triangles_.empty(); }
 
+    // What load() gathered. Vertices are in metres with x east, y above the lowest ground, z north.
+    const std::vector<Vertex>& vertices() const { return vertices_; }
+    size_t triangleCount() const { return triangles_.size(); }
+    std::array<uint32_t, 3> corners(size_t t) const { return triangles_[t].corner; }
+    uint32_t materialOf(size_t t) const { return triangles_[t].material; }
+    fs::path picture(uint32_t material) const { return textures_[material].file; }
+
     // Rewrites the terrain-only .map at `path` with the scenery in it.
     void addTo(const fs::path& path)
     {

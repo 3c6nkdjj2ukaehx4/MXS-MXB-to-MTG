@@ -1,9 +1,10 @@
 // mtgconvert: turns an unpacked MX Bikes or MX Simulator track folder into the files the
 // Motocross The Game mod reads, under <game>\CustomTracks.
 //
-// So far: the shape of the ground and where the start is.
+// The ground, its picture, the objects, the start and the race line.
 #include <iostream>
 
+#include "assets.hpp"
 #include "common.hpp"
 #include "config.hpp"
 #include "ground.hpp"
@@ -16,6 +17,26 @@ constexpr int MAX_SAMPLES = 1025; // a side of the grid handed to the game
 
 // The ground in the mod's own terms: centimetres, x east, y south, z up. Unreal's axes are
 // left-handed, so this keeps the track the right way round.
+// How much picture detail to keep.
+struct Quality {
+    const char* name;
+    int texture; // largest object picture side, 0: as in the source
+    int ground;  // pixels across the ground picture
+};
+const Quality QUALITIES[] = {{"original", 0, 8192}, {"high", 2048, 4096}, {"medium", 1024, 4096}, {"low", 512, 2048}};
+
+const Quality& askQuality()
+{
+    std::cout << "Quality:\n  1) original (default)\n  2) high\n  3) medium\n  4) low\n";
+    std::string answer;
+    for (;;) {
+        std::cout << "Choose 1-4 [1]: " << std::flush;
+        if (!readLine(answer) || answer.empty()) return QUALITIES[0];
+        for (int i = 0; i < 4; ++i)
+            if (lower(answer) == QUALITIES[i].name || answer == std::to_string(i + 1)) return QUALITIES[i];
+    }
+}
+
 struct Ground {
     std::string title;
     int samples = 0;                 // per side, rows from north to south
@@ -24,6 +45,8 @@ struct Ground {
     double startX = 0, startY = 0;   // middle of the start gate
     double startYaw = 0;             // degrees from east towards south, the way the riders face
     Image picture;                   // seen from above, covering the same square
+    std::vector<Vec2> lap, start;    // the race line, x east and y south: the lap from the finish line, and the way there from the gate
+    double width = 1000;             // of the track at the finish line
 };
 
 // Heights on a square grid, resampled from a source covering `sizeX` x `sizeY` centimetres.
@@ -45,7 +68,7 @@ void resample(Ground& out, double sizeX, double sizeY, int sourceWidth, int sour
         }
 }
 
-Ground fromMxSimulator(const fs::path& folder)
+Ground fromMxSimulator(const fs::path& folder, const Quality& quality, const fs::path& target)
 {
     const MxsTrack track = readMxsTrack(folder);
     constexpr double CM = 30.48; // per foot
@@ -65,11 +88,29 @@ Ground fromMxSimulator(const fs::path& folder)
     } else {
         out.startX = out.startY = out.size / 2;
     }
-    out.picture = groundFromTiles(track, folder);
+    out.picture = groundFromTiles(track, folder, quality.ground);
+
+    // The race line runs through the checkpoints; a lap ends on the last one.
+    auto at = [&](int gate) { return Vec2{track.checkpoints[gate].x * CM, track.checkpoints[gate].z * CM}; };
+    if (track.normalLap.size() > 1) {
+        const int finish = track.normalLap.back();
+        out.width = track.checkpoints[finish].width * CM;
+        out.lap.push_back(at(finish));
+        for (size_t i = 0; i + 1 < track.normalLap.size(); ++i) out.lap.push_back(at(track.normalLap[i]));
+        out.start.push_back({out.startX, out.startY});
+        for (int gate : track.firstLap) {
+            out.start.push_back(at(gate));
+            if (std::find(track.normalLap.begin(), track.normalLap.end(), gate) != track.normalLap.end()) break;
+        }
+    }
+
+    Assets assets(target, quality.texture);
+    assets.fromMxSimulator(track, folder);
+    assets.finish();
     return out;
 }
 
-Ground fromMxBikes(const fs::path& folder)
+Ground fromMxBikes(const fs::path& folder, const Quality& quality, const fs::path& target)
 {
     fs::path trh, rdf, ini, map;
     for (const auto& entry : fs::directory_iterator(folder)) {
@@ -112,7 +153,35 @@ Ground fromMxBikes(const fs::path& folder)
             }
         }
     }
-    if (!map.empty()) out.picture = groundFromMap(map, out.size / 100);
+    // Lines are measured in metres with z north; sample them every few metres.
+    auto south = [&](Vec2 p) { return Vec2{p.x * 100, (terrain.sizeZ - p.z) * 100}; };
+    if (!terrain.centerlines.empty()) {
+        const Centerline& line = terrain.centerlines[0];
+        double finish = 0;
+        if (!rdf.empty()) {
+            const Block race = parseConfig(readText(rdf));
+            if (const Block* f = race.block("finish_line")) {
+                finish = f->number("long");
+                out.width = std::max(f->number("right", 5) - f->number("left", -5), 4.0) * 100;
+            }
+        }
+        const double total = line.length();
+        const int count = std::max(8, static_cast<int>(total / 8));
+        for (int i = 0; i < count; ++i) out.lap.push_back(south(line.at(std::fmod(finish + total * i / count, total)).position));
+        if (terrain.centerlines.size() > 1) {
+            const Centerline& straight = terrain.centerlines[1];
+            const int steps = std::max(2, static_cast<int>(straight.length() / 8));
+            for (int i = 0; i <= steps; ++i) out.start.push_back(south(straight.at(straight.length() * i / steps).position));
+        }
+    }
+
+    if (!map.empty()) {
+        const MapFile scene = MapReader::read(map);
+        out.picture = groundFromMap(scene, out.size / 100, quality.ground);
+        Assets assets(target, quality.texture);
+        assets.fromMap(scene, terrain.sizeZ);
+        assets.finish();
+    }
     return out;
 }
 
@@ -127,6 +196,15 @@ void write(const fs::path& tracks, const std::string& name, const Ground& ground
     writeText(folder / "track.txt", "title=" + (ground.title.empty() ? name : ground.title) + "\n" + text);
     fs::remove(folder / "ground.png");
     if (!ground.picture.pixels.empty()) writePng(folder / "ground.png", ground.picture);
+    char point[96];
+    std::snprintf(point, sizeof(point), "width %.1f\n", ground.width);
+    std::string line = point;
+    for (const auto& [key, points] : {std::pair<const char*, const std::vector<Vec2>&>{"lap", ground.lap}, {"start", ground.start}})
+        for (const Vec2& p : points) {
+            std::snprintf(point, sizeof(point), "%s %.1f %.1f\n", key, p.x, p.z);
+            line += point;
+        }
+    writeText(folder / "line.txt", line);
     writeText(tracks / "current.txt", name + "\n"); // the track the mod loads
     std::cout << "Ground: " << ground.samples << " x " << ground.samples << " points over " << ground.size / 100 << " m\n"
               << "Wrote " << folder.string() << "\n";
@@ -162,7 +240,11 @@ int main(int argc, char** argv)
         bool bikes = false;
         for (const auto& entry : fs::directory_iterator(source)) bikes = bikes || lower(entry.path().extension().string()) == ".trh";
         std::cout << "Reading " << source.filename().string() << (bikes ? " (MX Bikes)\n" : " (MX Simulator)\n");
-        write(game / "CustomTracks", safeName(source.filename().string()), bikes ? fromMxBikes(source) : fromMxSimulator(source));
+        const Quality& quality = askQuality();
+        const std::string name = safeName(source.filename().string());
+        const fs::path target = game / "CustomTracks" / name;
+        fs::create_directories(target);
+        write(game / "CustomTracks", name, bikes ? fromMxBikes(source, quality, target) : fromMxSimulator(source, quality, target));
         std::cout << "In the game, load any track and press F10 while riding.\n";
     } catch (const std::exception& e) {
         std::cerr << "error: " << e.what() << "\n";
