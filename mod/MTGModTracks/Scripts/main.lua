@@ -252,6 +252,54 @@ if #tracks > 0 then
     end)
 end
 
+-- What the game's loading screen holds, written to loading.txt: to see where its picture and texts
+-- come from. Each value is read by its declared type, because asking an empty reference for anything
+-- crashes the game.
+local records = 0
+local function record_loading(when)
+    if records >= 12 then return end
+    records = records + 1
+    local out = io.open(here .. "/loading.txt", records == 1 and "w" or "a")
+    if not out then return end
+    local function write(line)
+        out:write(line, "\n")
+        out:flush()
+    end
+    local function describe(object)
+        if not valid(object) then return "none" end
+        local class = try(function() return object:GetClass():GetFName():ToString() end, "?")
+        local text = class .. " " .. try(function() return object:GetFullName() end, "?")
+        if class:find("TextBlock") then
+            text = text .. " text=" .. tostring(try(function() return object:GetText():ToString() end))
+        elseif class == "Image" then
+            text = text .. " shows=" .. try(function()
+                local resource = object.Brush.ResourceObject
+                return valid(resource) and resource:GetFullName() or "nothing"
+            end, "?")
+        end
+        return text
+    end
+    write("== " .. when)
+    for _, class in ipairs({ "MTGLoadingScreenSystem", "MTGLoadingScreenWidget" }) do
+        local object = FindFirstOf(class)
+        write(class .. ": " .. describe(object))
+        if valid(object) then
+            walk(object, function(path, p, container)
+                write("  ." .. path .. " (" .. p.kind .. ") ...")
+                if p.kind == "ObjectProperty" or p.kind == "ClassProperty" then
+                    write("      " .. describe(try(function() return container[p.name] end)))
+                elseif p.kind == "TextProperty" or p.kind == "NameProperty" or p.kind == "StrProperty" then
+                    write("      " .. tostring(try(function() return container[p.name]:ToString() end)))
+                elseif p.kind == "ArrayProperty" then
+                    write("      entries: " .. tostring(try(function() return container[p.name]:GetArrayNum() end)))
+                end
+            end)
+        end
+    end
+    out:close()
+    log("  loading screen recorded (" .. when .. ")")
+end
+
 -- The loading screen describes the level being loaded, which is Swedish Midsummer's. While a mod
 -- track is chosen, that entry of the game's table is made to describe it, and is put back afterwards.
 local KEEP = 0x40000000 -- the engine's flag for objects it must not throw away
@@ -297,7 +345,12 @@ local function show_preview(row, track)
     local count = row.LoadingScreenTextures:GetArrayNum()
     log("  loading screen pictures to replace: " .. count)
     local reference = system:Conv_ObjectToSoftObjectReference(picture)
-    for i = 1, count do row.LoadingScreenTextures[i] = reference end
+    if count == 0 then
+        row.LoadingScreenTextures = { reference }
+    else
+        for i = 1, count do row.LoadingScreenTextures[i] = reference end
+    end
+    log("  loading screen pictures now: " .. row.LoadingScreenTextures:GetArrayNum())
 end
 
 local function dress(track)
@@ -337,7 +390,12 @@ local function note_choice(object)
         if track.title == title then picked = track end
     end
     log("picked in the menu: " .. title .. (picked and " (a mod track)" or ""))
-    if picked then dress(picked) else undress() end
+    if picked then
+        dress(picked)
+        step("looking at the loading screen", function() record_loading("after picking") end)
+    else
+        undress()
+    end
 end
 
 for _, name in ipairs({ "/Script/MotocrossTheGame.MTGMenuEntryData:Activate",
@@ -530,6 +588,8 @@ local function build_ground(track, world, place)
     local unseen = spawn_actor(world)
     local shown = new_mesh(actor)
     shown:SetCollisionEnabled(0)
+    -- The ground shading itself leaves stray dark triangles; its slopes are still shaded by the sun.
+    pcall(function() shown:SetCastShadow(false) end)
     local chunks = math.ceil((n - 1) / CHUNK)
     for chunk_row = 0, chunks - 1 do
         for chunk_col = 0, chunks - 1 do
@@ -570,6 +630,7 @@ local function build_ground(track, world, place)
             add_section(shown, chunk_row * chunks + chunk_col, vertices, triangles, normals, uvs, false)
             local solid = new_mesh(unseen)
             solid:SetCollisionProfileName(FName("BlockAll"), true)
+            pcall(function() solid:SetCastShadow(false) end)
             add_section(solid, 0, vertices, triangles, normals, uvs, true)
         end
         collectgarbage()
@@ -961,9 +1022,19 @@ local hooked = pcall(RegisterHook, "/Script/Engine.PlayerController:ClientRestar
     if picked and not (loaded and valid(loaded.ground)) then
         waited, hide_again = 0, nil
         screen(true, context:get()) -- the level is not shown until the track has replaced it
+        pcall(record_loading, "as the rider appears")
     end
 end)
 log(hooked and "watching for the rider" or "cannot watch for the rider: press F10")
+
+local noticed = pcall(NotifyOnNewObject, "/Script/MotocrossTheGame.MTGLoadingScreenWidget", function()
+    if not picked then return end
+    -- looked at a moment later, once its parts are filled in
+    pcall(ExecuteWithDelay, 500, function()
+        ExecuteInGameThread(function() pcall(record_loading, "a new loading screen") end)
+    end)
+end)
+log(noticed and "watching for the loading screen" or "cannot watch for the loading screen")
 
 LoopInGameThreadWithDelay(1000, function()
     -- the level with the track has gone: the menu should show the game's own details again
