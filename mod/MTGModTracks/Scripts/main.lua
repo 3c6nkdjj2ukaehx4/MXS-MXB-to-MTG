@@ -264,8 +264,14 @@ local function build_ground(track, world, at, yaw)
     end
 
     local chunks = math.ceil((n - 1) / CHUNK)
-    -- The ground is drawn as one object so that no borders show. Collision is built in separate,
-    -- unseen pieces, because one object would be cooked again for every section added.
+    -- The ground is drawn as one object so that no borders show. Collision is built in separate
+    -- pieces, because one object would be cooked again for every section added. They live on a
+    -- hidden actor of their own: drawn over the ground they would flicker against it.
+    local unseen = spawn_actor(world)
+    if not valid(unseen) then
+        log("could not spawn an actor")
+        return nil
+    end
     local shown = new_mesh(actor)
     shown:SetCollisionEnabled(0)
     for chunk_row = 0, chunks - 1 do
@@ -301,15 +307,14 @@ local function build_ground(track, world, at, yaw)
             log(string.format("  chunk %d of %d", chunk_row * chunks + chunk_col + 1, chunks * chunks))
             local section = chunk_row * chunks + chunk_col
             add_section(shown, section, vertices, triangles, normals, uvs, names, false)
-            local solid = new_mesh(actor)
+            local solid = new_mesh(unseen)
             solid:SetCollisionProfileName(FName("BlockAll"), true)
             add_section(solid, 0, vertices, triangles, normals, uvs, names, true)
-            solid:SetVisibility(false, true)
         end
         collectgarbage()
     end
-    shown:SetVisibility(true, true)
-    return actor, shown, chunks * chunks
+    unseen:SetActorHiddenInGame(true)
+    return { actor, unseen }, shown, chunks * chunks
 end
 
 -- The original level's ground and dressing. Sky, lights, cameras and the game's own objects stay.
@@ -317,8 +322,9 @@ local hidden_classes = { "^Landscape", "^StaticMeshActor$", "^InstancedFoliageAc
                          "^BP_OffTrack_PCG", "^BP_TextureBasedMainPCG", "^BP_Tent", "^BP_SM_van", "^BP_Pit",
                          "^BP_StartingGate", "^NiagaraActor$", "^Actor$" }
 
-local function hide_level(keep)
-    local keep_name = keep:GetFullName()
+local function hide_level(ours)
+    local keep = {}
+    for _, actor in ipairs(ours) do keep[actor:GetFullName()] = true end
     local primitive = StaticFindObject("/Script/Engine.PrimitiveComponent")
     local count = 0
     for _, actor in ipairs(FindAllOf("Actor") or {}) do
@@ -327,7 +333,7 @@ local function hide_level(keep)
             for _, pattern in ipairs(hidden_classes) do
                 if class:find(pattern) then
                     pcall(function()
-                        if actor:GetFullName() ~= keep_name then
+                        if not keep[actor:GetFullName()] then
                             actor:SetActorHiddenInGame(true)
                             actor:SetActorEnableCollision(false)
                             count = count + 1
