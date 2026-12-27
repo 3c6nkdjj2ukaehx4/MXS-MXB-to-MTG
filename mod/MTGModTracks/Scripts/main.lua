@@ -204,43 +204,74 @@ local function record_menu()
         out:write(line, "\n")
         out:flush()
     end
+    -- Each value is read according to its declared type: asking an empty object reference for
+    -- anything, its name included, crashes the game.
     local seen = {}
-    local function text(value)
-        local kind = type(value)
-        if kind == "number" or kind == "boolean" or kind == "string" or value == nil then return tostring(value) end
-        return try(function() return value:ToString() end) or try(function() return value:GetFullName() end) or "?"
+    local dump_object, dump_value
+
+    local function kind_of(property)
+        return try(function() return property:GetClass():GetFName():ToString() end, "?")
     end
-    local dump
-    local function dump_object(object, indent)
-        local name = try(function() return object:GetFullName() end)
-        if not name or seen[name] or #indent > 12 then return end
-        seen[name] = true
-        write(indent .. name)
-        walk(object, function(at, p, container)
-            if p.kind:find("Delegate") or p.kind:find("Map") or p.kind:find("Set") or p.kind:find("Soft") then
-                write(indent .. "  ." .. at .. " (" .. p.kind .. ")")
+
+    dump_value = function(value, kind, property, indent, depth)
+        if kind == "BoolProperty" or kind == "IntProperty" or kind == "FloatProperty" or kind == "DoubleProperty"
+            or kind == "ByteProperty" or kind == "EnumProperty" then
+            write(indent .. tostring(value))
+        elseif kind == "NameProperty" or kind == "TextProperty" or kind == "StrProperty" then
+            write(indent .. tostring(try(function() return value:ToString() end)))
+        elseif kind == "ObjectProperty" or kind == "ClassProperty" then
+            if not valid(value) then
+                write(indent .. "none")
                 return
             end
+            local class = try(function() return value:GetClass():GetFName():ToString() end, "")
+            if class:find("MenuEntry") then
+                dump_object(value, indent, depth + 1)
+            else
+                write(indent .. class .. " " .. try(function() return value:GetFullName() end, "?"))
+            end
+        elseif kind == "ArrayProperty" then
+            local inner = try(function() return property:GetInner() end)
+            local count = try(function() return value:GetArrayNum() end)
+            if not inner or not count then return end
+            local inner_kind = kind_of(inner)
+            write(indent .. "array of " .. count .. " " .. inner_kind)
+            if count == 0 or depth > 8 then return end
+            pcall(function()
+                value:ForEach(function(index, element)
+                    write(indent .. " [" .. index .. "]")
+                    dump_value(try(function() return element:get() end), inner_kind, inner, indent .. "    ", depth + 1)
+                end)
+            end)
+        elseif kind == "StructProperty" then
+            local struct = try(function() return property:GetStruct() end)
+            if not struct or value == nil or depth > 8 then return end
+            for _, p in ipairs(properties(struct)) do
+                write(indent .. "." .. p.name .. " (" .. p.kind .. ") ...")
+                dump_value(try(function() return value[p.name] end), p.kind, p.property, indent .. "    ", depth + 1)
+            end
+        end
+    end
+
+    dump_object = function(object, indent, depth)
+        local name = try(function() return object:GetFullName() end)
+        if not name then return end
+        write(indent .. name)
+        if seen[name] or depth > 4 then return end
+        seen[name] = true
+        walk(object, function(at, p, container)
             write(indent .. "  ." .. at .. " (" .. p.kind .. ") ...")
-            local value = try(function() return container[p.name] end)
-            dump(value, indent .. "    ")
+            if p.kind:find("Delegate") or p.kind:find("Map") or p.kind:find("Set") or p.kind:find("Soft") then return end
+            dump_value(try(function() return container[p.name] end), p.kind, p.property, indent .. "    ", depth)
         end)
     end
-    dump = function(value, indent)
-        -- Only the menu's own objects are opened up; anything else is just named.
-        local class = try(function() return value:GetClass():GetFName():ToString() end)
-        if class and class:find("MenuEntry") then return dump_object(value, indent) end
-        if try(function() return value:GetArrayNum() end) then
-            write(indent .. "array of " .. value:GetArrayNum())
-            value:ForEach(function(_, element) dump(try(function() return element:get() end), indent .. "  ") end)
-            return
-        end
-        write(indent .. text(value))
-    end
+
     for _, class in ipairs({ "MTGMenuEntryData", "MTGMainMenuScreenPanelMenuEntries" }) do
         local found = FindAllOf(class) or {}
         write("== " .. #found .. " of " .. class)
-        for _, object in ipairs(found) do dump_object(object, "") end
+        for _, object in ipairs(found) do
+            if valid(object) then dump_object(object, "", 0) end
+        end
     end
     out:close()
     log("  menu written to " .. path)
