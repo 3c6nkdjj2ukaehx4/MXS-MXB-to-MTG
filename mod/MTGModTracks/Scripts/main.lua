@@ -264,29 +264,6 @@ end
 
 ---------------------------------------------------------------- track files
 
--- Takes the tiny sharp bumps out of the ground, where stray dark triangles show. No point moves more
--- than LIMIT in a pass, so jumps, berms and ruts keep their shape.
-local LIMIT, PASSES = 6, 2 -- centimetres
-
-local function smooth(heights, n)
-    for _ = 1, PASSES do
-        local before = {}
-        for i = 0, n * n - 1 do before[i] = heights[i] end
-        for row = 1, n - 2 do
-            local at = row * n
-            for col = 1, n - 2 do
-                local i = at + col
-                local around = (2 * (before[i - 1] + before[i + 1] + before[i - n] + before[i + n])
-                    + before[i - n - 1] + before[i - n + 1] + before[i + n - 1] + before[i + n + 1]
-                    + 4 * before[i]) / 16
-                local move = around - before[i]
-                if move > LIMIT then move = LIMIT elseif move < -LIMIT then move = -LIMIT end
-                heights[i] = before[i] + move
-            end
-        end
-    end
-end
-
 local function load_track()
     local folder = picked and picked.folder
     if not folder then
@@ -313,7 +290,6 @@ local function load_track()
     end
     local heights, unpack = {}, string.unpack
     for i = 0, n * n - 1 do heights[i] = unpack("<f", data, i * 4 + 1) end
-    smooth(heights, n)
     track.heights, track.n, track.cell = heights, n, track.size / (n - 1)
     return track
 end
