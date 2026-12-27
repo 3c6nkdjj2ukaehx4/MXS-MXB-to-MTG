@@ -11,7 +11,7 @@ scratch.
 |---|---|
 | Menu entry, ground you can ride, ground colours | Working |
 | Objects and their textures | Being tested |
-| Track built on the level's start gate | Being tested |
+| Level's start gate brought to the track's start | Being tested |
 | Race line replaced by the track's (F7) | Being tested |
 | Timing gates moved onto the track | Not done: the game's data for them is being recorded |
 | Sky, picking a custom track from the menu | Not started |
@@ -28,12 +28,12 @@ anti-cheat. **Switch mods off before playing online** (`.\install.ps1 -Off`), or
 2. Run `mtgconvert.exe` and drag your MX Bikes or MX Simulator track folder onto it. The first time, it
    asks for the game's `Binaries\Win64` folder. Then pick a quality; Enter is original.
 3. Start Steam, then run `MotocrossTheGameSteam-Win64-Shipping.exe` from that folder.
-4. Load **MOD TEST** (or Swedish Midsummer Carnage). Once you are riding, press **F10** and wait; the game
+4. Load **MOD TEST** (or Swedish Midsummer Carnage). Once you are riding, stop the bike, press **F10** and wait; the game
    freezes while the track is built.
 
 | Key | What it does |
 |---|---|
-| F10 | Builds the track on the level's start gate and hides the level |
+| F10 | Builds the track under your bike, brings the start gate to you and hides the level |
 | F7 | Puts the track's race line in place of the level's |
 | F8 | Tries another material on the ground, if its colours look wrong |
 | F9 | The same for see-through objects (trees, fences) |

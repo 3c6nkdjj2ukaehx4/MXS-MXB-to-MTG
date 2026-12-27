@@ -1,6 +1,6 @@
 -- MTGModTracks: loads a converted MX Bikes or MX Simulator track into a Motocross The Game level.
 --
---   F10  build the track on the level's start gate (ground, picture, objects) and hide the level
+--   F10  build the track under the bike (ground, picture, objects), bring the start gate, hide the level
 --   F7   put the track's race line in place of the level's, and record how timing gates are stored
 --   F8   try another material for the ground picture      F9  the same for see-through objects
 --
@@ -408,28 +408,47 @@ local function describe_vector(v)
     return try(function() return string.format("%.0f %.0f %.0f", v.X, v.Y, v.Z) end, "?")
 end
 
--- Where the level's start gate is and which way riders leave it.
-local function find_start(pawn)
+-- The bike is never moved: it runs on its own physics, and placing it from outside throws the rider
+-- off. The track is built under it, and the start gate is brought to it instead.
+local function move_gate(anchor, yaw)
     local gate = FindFirstOf("MTGStartingGate")
-    local spline = FindFirstOf("MTGTrackSpline")
-    local heading
-    if valid(spline) then
-        pcall(function()
-            local line = spline.StartingSpline
-            local from, to = line:GetLocationAtDistanceAlongSpline(0, 1), line:GetLocationAtDistanceAlongSpline(1000, 1)
-            log("  level's start line runs from " .. describe_vector(from) .. " towards " .. describe_vector(to))
-            if math.abs(to.X - from.X) + math.abs(to.Y - from.Y) > 100 then heading = math.atan(to.Y - from.Y, to.X - from.X) end
+    if not valid(gate) then
+        log("  this level has no start gate")
+        return
+    end
+    local from, facing = gate:K2_GetActorLocation(), gate:GetActorForwardVector()
+    log(string.format("  the gate was at %.0f %.0f %.0f facing %.2f %.2f", from.X, from.Y, from.Z, facing.X, facing.Y))
+    gate:SetActorEnableCollision(false) -- so that it cannot knock the rider over
+    local scene = StaticFindObject("/Script/Engine.SceneComponent")
+    gate:K2_GetComponentsByClass(scene):ForEach(function(_, element)
+        pcall(function() element:get():SetMobility(2) end) -- movable
+    end)
+    local to = { X = anchor.X + math.cos(yaw) * 200, Y = anchor.Y + math.sin(yaw) * 200, Z = anchor.Z }
+    log("  gate moved: " .. tostring(gate:K2_TeleportTo(to, { Pitch = 0, Yaw = math.deg(yaw), Roll = 0 })))
+    return gate
+end
+
+-- The names of the game's functions for putting a rider somewhere, for a later version to use.
+local function record_functions(object)
+    local class, seen = object:GetClass(), 0
+    while valid(class) and seen < 8 do
+        local name = class:GetFName():ToString()
+        if name == "Pawn" or name == "Controller" or name == "Actor" or name == "Object" then break end
+        class:ForEachFunction(function(fn)
+            local f = fn:GetFName():ToString()
+            local lower = f:lower()
+            for _, word in ipairs({ "reset", "respawn", "teleport", "restart", "spawn", "gate", "crash", "mount", "stance" }) do
+                if lower:find(word) then
+                    local inputs = {}
+                    pcall(function() fn:ForEachProperty(function(p) inputs[#inputs + 1] = p:GetFName():ToString() end) end)
+                    log("    " .. name .. "." .. f .. "(" .. table.concat(inputs, ", ") .. ")")
+                    break
+                end
+            end
         end)
+        class = class:GetSuperStruct()
+        seen = seen + 1
     end
-    if valid(gate) then
-        local at = gate:K2_GetActorLocation()
-        local forward = gate:GetActorForwardVector()
-        log(string.format("  start gate at %s facing %.2f %.2f", describe_vector(at), forward.X, forward.Y))
-        return at, heading or math.atan(forward.Y, forward.X), true
-    end
-    local at, forward = pawn:K2_GetActorLocation(), pawn:GetActorForwardVector()
-    log("  no start gate in this level; building under the bike")
-    return { X = at.X, Y = at.Y, Z = at.Z - 75 }, math.atan(forward.Y, forward.X), false
 end
 
 local function load_custom_track()
@@ -450,7 +469,8 @@ local function load_custom_track()
     if not track then return end
     log(string.format("  %s: %d x %d points over %.0f m", tostring(track.title), track.n, track.n, track.size / 100))
 
-    local anchor, yaw, at_gate = find_start(pawn)
+    local at, forward = pawn:K2_GetActorLocation(), pawn:GetActorForwardVector()
+    local anchor, yaw = { X = at.X, Y = at.Y, Z = at.Z - 75 }, math.atan(forward.Y, forward.X)
     local place = placement(track, anchor, yaw)
     local state = { address = address, track = track, place = place, anchor = anchor, yaw = yaw }
 
@@ -478,13 +498,12 @@ local function load_custom_track()
     end)
     step("hiding the original level", function() hide_level(ours) end)
 
-    -- The bike may be in the pits, which are not part of the new track: bring it to the gate.
-    if at_gate then
-        step("moving the bike to the start", function()
-            local back = { X = anchor.X - math.cos(yaw) * 150, Y = anchor.Y - math.sin(yaw) * 150, Z = anchor.Z + 120 }
-            log("  moved: " .. tostring(pawn:K2_TeleportTo(back, { Pitch = 0, Yaw = math.deg(yaw), Roll = 0 })))
-        end)
-    end
+    step("bringing the start gate to the bike", function()
+        local gate = move_gate(anchor, yaw)
+        if gate then gate:SetActorHiddenInGame(false) end
+    end)
+    step("recording the bike's functions", function() record_functions(pawn) end)
+    step("recording the controller's functions", function() record_functions(controller) end)
     log(string.format("track loaded in %.1f s", os.clock() - started))
 end
 
