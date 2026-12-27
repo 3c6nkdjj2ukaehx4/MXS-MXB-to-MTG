@@ -32,6 +32,41 @@ inline fs::path findInTrack(const fs::path& source, std::string reference)
 }
 
 // A PNG or PPM as RGBA, top row first. Empty for other or damaged files.
+// True colour Targa, plain or run-length packed. An empty picture for anything else.
+inline Image readTga(const std::vector<uint8_t>& file)
+{
+    if (file.size() < 18) return Image();
+    const int type = file[2], w = file[12] | file[13] << 8, h = file[14] | file[15] << 8, size = file[16] / 8;
+    if ((type != 2 && type != 10) || file[1] || (size != 3 && size != 4) || !w || !h || w > 16384 || h > 16384) return Image();
+    Image out(w, h, 4);
+    const bool topFirst = file[17] & 0x20;
+    size_t at = 18 + static_cast<size_t>(file[0]);
+    const size_t pixels = static_cast<size_t>(w) * h;
+    size_t repeat = 0, plain = 0;
+    uint8_t p[4] = {0, 0, 0, 255};
+    for (size_t i = 0; i < pixels; ++i) {
+        bool read = type == 2;
+        if (type == 10) {
+            if (!repeat && !plain) {
+                if (at >= file.size()) return Image();
+                const uint8_t head = file[at++];
+                (head & 0x80 ? repeat : plain) = (head & 0x7f) + 1;
+                read = true;
+            }
+            if (plain) read = true, --plain;
+            else --repeat;
+        }
+        if (read) {
+            if (at + size > file.size()) return Image();
+            p[0] = file[at + 2], p[1] = file[at + 1], p[2] = file[at], p[3] = size == 4 ? file[at + 3] : 255;
+            at += size;
+        }
+        const size_t row = i / w;
+        std::memcpy(out.at(static_cast<int>(i % w), static_cast<int>(topFirst ? row : h - 1 - row)), p, 4);
+    }
+    return out;
+}
+
 inline Image readPicture(const fs::path& path)
 {
     Image out;
@@ -52,6 +87,8 @@ inline Image readPicture(const fs::path& path)
                 std::memcpy(&out.pixels[4 * i], &rgb.pixels[3 * i], 3);
                 out.pixels[4 * i + 3] = 255;
             }
+        } else if (extension == ".tga") {
+            out = readTga(readBytes(path));
         }
     } catch (const std::exception&) {
         out = Image();

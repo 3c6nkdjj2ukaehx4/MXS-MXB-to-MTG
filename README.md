@@ -23,7 +23,7 @@ The track is now in the `Mods` folder. Restart the game if it is open.
 1. Start Steam, then run `MotocrossTheGameSteam-Win64-Shipping.exe` in the game's
    `MotocrossTheGame\Binaries\Win64` folder.
 2. In Single Race, Training or Private, choose **Mods**, then your track.
-3. The track builds by itself once you are on the bike. The game freezes for a few seconds while it
+3. The track builds by itself. The screen stays black and the game freezes for a few seconds while it
    does. If nothing happens, press **F10**.
 
 ## Before playing online

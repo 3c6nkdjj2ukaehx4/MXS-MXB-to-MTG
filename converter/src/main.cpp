@@ -47,7 +47,22 @@ struct Ground {
     Image picture;                   // seen from above, covering the same square
     std::vector<Vec2> lap, start;    // the race line, x east and y south: the lap from the finish line, and the way there from the gate
     double width = 1000;             // of the track at the finish line
+    std::string location, description; // for the game's loading screen
+    Image preview;                     // likewise; the ground picture stands in if there is none
 };
+
+// A picture for the loading screen: at most 1024 wide, and opaque.
+Image previewPicture(Image picture)
+{
+    if (picture.pixels.empty()) return picture;
+    if (picture.width > 1024) picture = resize(picture, 1024, std::max(1, picture.height * 1024 / picture.width));
+    for (size_t i = 0; i + 3 < picture.pixels.size(); i += 4) {
+        const int alpha = picture.pixels[i + 3];
+        for (int c = 0; c < 3; ++c) picture.pixels[i + c] = static_cast<uint8_t>((picture.pixels[i + c] * alpha + 34 * (255 - alpha)) / 255);
+        picture.pixels[i + 3] = 255;
+    }
+    return picture;
+}
 
 // Heights on a square grid, resampled from a source covering `sizeX` x `sizeY` centimetres.
 template <class Height>
@@ -104,6 +119,9 @@ Ground fromMxSimulator(const fs::path& folder, const Quality& quality, const fs:
         out.startX = out.startY = out.size / 2;
     }
     out.picture = groundFromTiles(track, folder, quality.ground);
+    out.location = "MX Simulator";
+    out.description = "Converted from MX Simulator.";
+    out.preview = previewPicture(readPicture(folder / "map.png"));
 
     // The race line runs through the checkpoints; a lap ends on the last one.
     auto at = [&](int gate) { return Vec2{track.checkpoints[gate].x * CM, track.checkpoints[gate].z * CM}; };
@@ -140,7 +158,18 @@ Ground fromMxBikes(const fs::path& folder, const Quality& quality, const fs::pat
     if (!ini.empty()) {
         const Block config = parseConfig(readText(ini));
         if (const Block* info = config.block("info")) out.title = info->text("name");
+        if (const Block* ui = config.block("ui")) {
+            out.location = ui->text("location");
+            const std::string author = ui->text("author");
+            out.description = author.empty() ? "" : "By " + author + ". ";
+            for (const char* key : {"pic_info", "pic"}) {
+                const std::string file = ui->text(key);
+                if (out.preview.pixels.empty() && !file.empty()) out.preview = previewPicture(readPicture(findInTrack(folder, file)));
+            }
+        }
     }
+    if (out.location.empty()) out.location = "MX Bikes";
+    out.description += "Converted from MX Bikes.";
     resample(out, terrain.sizeX * 100.0, terrain.sizeZ * 100.0, terrain.heights.width, terrain.heights.height,
              [&](int x, int y) { return terrain.heights.at(x, y) / 65535.0 * terrain.heightScale * 100.0; });
 
@@ -208,7 +237,15 @@ void write(const fs::path& tracks, const std::string& name, const Ground& ground
     char text[512];
     std::snprintf(text, sizeof(text), "samples=%d\nsize=%.3f\nstartx=%.3f\nstarty=%.3f\nstartyaw=%.3f\n", ground.samples, ground.size,
                   ground.startX, ground.startY, ground.startYaw);
-    writeText(folder / "track.txt", "title=" + (ground.title.empty() ? name : ground.title) + "\n" + text);
+    writeText(folder / "track.txt", "title=" + (ground.title.empty() ? name : ground.title) + "\nlocation=" + ground.location
+                                        + "\ndescription=" + ground.description + "\n" + text);
+    fs::remove(folder / "preview.png");
+    if (!ground.preview.pixels.empty()) {
+        std::vector<unsigned char> png;
+        if (unsigned error = lodepng::encode(png, ground.preview.pixels, ground.preview.width, ground.preview.height, LCT_RGBA, 8))
+            fail(lodepng_error_text(error));
+        writeBytes(folder / "preview.png", png.data(), png.size());
+    }
     fs::remove(folder / "ground.png");
     if (!ground.picture.pixels.empty()) writePng(folder / "ground.png", ground.picture);
     char point[96];
@@ -260,7 +297,7 @@ int main(int argc, char** argv)
         const fs::path target = mods / name;
         fs::create_directories(target);
         write(mods, name, bikes ? fromMxBikes(source, quality, target) : fromMxSimulator(source, quality, target));
-        std::cout << "Restart the game, pick the track in the list and press F10 while riding.\n";
+        std::cout << "Restart the game, then pick the track under Mods.\n";
     } catch (const std::exception& e) {
         std::cerr << "error: " << e.what() << "\n";
         status = 1;

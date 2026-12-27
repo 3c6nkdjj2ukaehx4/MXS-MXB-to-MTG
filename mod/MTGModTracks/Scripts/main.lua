@@ -111,19 +111,26 @@ end
 local mods_folder = (read_file(here .. "/mods_dir.txt") or ""):match("^%s*(.-)%s*$")
 if mods_folder == "" then mods_folder = here .. "/../../../Mods" end
 
-local function track_title(folder)
+local function track_details(folder)
     local text = read_file(folder .. "/track.txt")
-    return text and text:match("title=([^\r\n]*)")
+    if not text then return nil end
+    local function value(key) return text:match("%f[%a]" .. key .. "=([^\r\n]*)") or "" end
+    local title = value("title")
+    if title == "" then return nil end
+    local preview = folder .. "/preview.png"
+    if not read_file(preview, "rb") then preview = folder .. "/ground.png" end
+    return { title = title, location = value("location"), description = value("description"), preview = preview }
 end
 
 local function find_tracks()
     local found = {}
     local function add(name)
         local folder = mods_folder .. "/" .. name
-        local title = track_title(folder)
-        if title then
-            local row = "mod_" .. name:lower():gsub("[^%w]", "_")
-            found[#found + 1] = { name = name, folder = folder, title = title, row = row }
+        local track = track_details(folder)
+        if track then
+            track.name, track.folder = name, folder
+            track.row = "mod_" .. name:lower():gsub("[^%w]", "_")
+            found[#found + 1] = track
         end
     end
     local ok, list = pcall(io.popen, 'dir /b /ad "' .. mods_folder:gsub("/", "\\") .. '" 2>nul')
@@ -170,6 +177,14 @@ local function copy_of(template, name)
     return object
 end
 
+-- What the menu and the loading screen say about a track.
+local function describe_row(row, track)
+    row.TrackTitle = FText(track.title)
+    pcall(function() row.Location = FText(track.location) end)
+    pcall(function() row.Description = FText(track.description) end)
+    pcall(function() row.country = FText("Mods") end)
+end
+
 local function new_track_table()
     local source = StaticFindObject(table_path)
     assert(valid(source), "the game's track table is not loaded")
@@ -183,7 +198,7 @@ local function new_track_table()
     for _, track in ipairs(tracks) do
         -- The slug stays the copied track's, so the game loads that level as usual.
         data:AddRow(track.row, first)
-        data:FindRow(track.row).TrackTitle = FText(track.title)
+        describe_row(data:FindRow(track.row), track)
     end
     return data
 end
@@ -237,16 +252,92 @@ if #tracks > 0 then
     end)
 end
 
+-- The loading screen describes the level being loaded, which is Swedish Midsummer's. While a mod
+-- track is chosen, that entry of the game's table is made to describe it, and is put back afterwards.
+local KEEP = 0x40000000 -- the engine's flag for objects it must not throw away
+local backup, holder, dressed
+local previews = {}
+
+local function kept(class_path, name)
+    local class = StaticFindObject(class_path)
+    local object = StaticConstructObject(class, StaticFindObject("/Engine/Transient"), FName(name), 0, KEEP)
+    assert(valid(object), "could not create " .. name)
+    return object
+end
+
+local function original_copy()
+    if backup and valid(backup) then return backup end
+    local source = StaticFindObject(table_path)
+    local object = StaticConstructObject(source:GetClass(), StaticFindObject("/Engine/Transient"),
+        FName("DT_Mods_Backup"), 0, KEEP, false, false, source)
+    object = StaticFindObject((object:GetFullName():match("^%S+%s+(.+)$")))
+    if not valid(object.RowStruct) then object.RowStruct = source.RowStruct end
+    object:AddRow("original", source:FindRow(source_row))
+    backup = object
+    return backup
+end
+
+local function show_preview(row, track)
+    local controller = FindFirstOf("PlayerController")
+    local rendering = StaticFindObject("/Script/Engine.Default__KismetRenderingLibrary")
+    local system = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
+    local picture = previews[track.preview]
+    if not (picture and valid(picture)) then
+        picture = rendering:ImportFileAsTexture2D(controller:GetWorld(), track.preview)
+        assert(valid(picture), "the preview picture did not load")
+        previews[track.preview] = picture
+    end
+    -- Something has to hold on to the picture, or it is discarded while the level loads.
+    holder = holder or {}
+    if not (holder[track.preview] and valid(holder[track.preview])) then
+        local asset = kept("/Script/Engine.SlateBrushAsset", "MTGPreview" .. track.row)
+        asset.Brush.ResourceObject = picture
+        holder[track.preview] = asset
+    end
+    local count = row.LoadingScreenTextures:GetArrayNum()
+    log("  loading screen pictures to replace: " .. count)
+    local reference = system:Conv_ObjectToSoftObjectReference(picture)
+    for i = 1, count do row.LoadingScreenTextures[i] = reference end
+end
+
+local function dress(track)
+    step("describing the track on the loading screen", function()
+        local data = StaticFindObject(table_path)
+        local copy = original_copy()
+        data:AddRow(source_row, copy:FindRow("original"))
+        dressed = true
+        describe_row(data:FindRow(source_row), track)
+    end)
+    step("putting its picture on the loading screen", function()
+        show_preview(StaticFindObject(table_path):FindRow(source_row), track)
+    end)
+end
+
+local function undress()
+    if not dressed then return end
+    dressed = false
+    step("putting Swedish Midsummer's own details back", function()
+        StaticFindObject(table_path):AddRow(source_row, original_copy():FindRow("original"))
+    end)
+end
+
 -- Which mod track was clicked. The level loads the same for all of them, so this is how they differ.
 local picked
+local loaded -- the track in the current level
 local function note_choice(object)
     local title = try(function() return object.LevelDatas.TrackTitle:ToString() end)
-    if not title or title == "" then return end
-    picked = nil
+    if not title or title == "" then
+        -- going back to the game's own lists
+        local id = try(function() return object.EntryId:ToString() end)
+        if id == "OriginalTracks" or id == "Motocross" then undress() end
+        return
+    end
+    picked, loaded = nil, nil
     for _, track in ipairs(tracks) do
         if track.title == title then picked = track end
     end
     log("picked in the menu: " .. title .. (picked and " (a mod track)" or ""))
+    if picked then dress(picked) else undress() end
 end
 
 for _, name in ipairs({ "/Script/MotocrossTheGame.MTGMenuEntryData:Activate",
@@ -411,7 +502,6 @@ end
 
 -- "CR/CA" is this game's colour picture with roughness in alpha; "C/CA" with cut-out opacity.
 local opaque, cutout = { input = "CR/CA" }, { input = "C/CA" }
-local loaded -- the track in the current level
 
 local function paint_ground()
     local entry = opaque.list[opaque.chosen]
@@ -852,13 +942,39 @@ on_key(Key.F10, "F10", build_everything)
 local waited -- seconds since the rider appeared, while there is something left to do
 local hide_again
 
-local hooked = pcall(RegisterHook, "/Script/Engine.PlayerController:ClientRestart", function()
-    if picked then waited, hide_again = 0, nil end
+local faded
+local function screen(black, controller)
+    if not black and not faded then return end
+    local ok = pcall(function()
+        controller = controller or FindFirstOf("PlayerController")
+        if black then
+            controller.PlayerCameraManager:SetManualCameraFade(1, { R = 0, G = 0, B = 0, A = 1 }, false)
+        else
+            controller.PlayerCameraManager:StopCameraFade()
+        end
+    end)
+    faded = black
+    if not ok then log("the screen could not be " .. (black and "covered" or "uncovered")) end
+end
+
+local hooked = pcall(RegisterHook, "/Script/Engine.PlayerController:ClientRestart", function(context)
+    if picked and not (loaded and valid(loaded.ground)) then
+        waited, hide_again = 0, nil
+        screen(true, context:get()) -- the level is not shown until the track has replaced it
+    end
 end)
 log(hooked and "watching for the rider" or "cannot watch for the rider: press F10")
 
 LoopInGameThreadWithDelay(1000, function()
-    if not waited then return false end
+    -- the level with the track has gone: the menu should show the game's own details again
+    if not waited and loaded and not valid(loaded.ground) then
+        loaded = nil
+        undress()
+    end
+    if not waited then
+        screen(false)
+        return false
+    end
     waited = waited + 1
     if waited < 2 then return false end -- let the level finish appearing
     local ok, problem = pcall(function()
@@ -874,13 +990,18 @@ LoopInGameThreadWithDelay(1000, function()
         if valid(controller) and valid(controller.Pawn) and valid(FindFirstOf("MTGTrackSpline")) then
             log("the rider is here: building " .. picked.title)
             build_everything()
+            screen(false)
             if loaded then hide_again = waited + 6 else waited = nil end
-        elseif waited > 90 then
+        elseif waited > 10 then
+            screen(false) -- never leave the player looking at black
+        end
+        if not loaded and waited and waited > 90 then
             waited = nil
         end
     end)
     if not ok then
         log("automatic loading failed: " .. tostring(problem))
+        screen(false)
         waited, hide_again = nil, nil
     end
     return false
