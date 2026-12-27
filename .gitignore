@@ -1,4 +1,6 @@
 build/
 converter/build/
-Mods/
+# the folder is kept, the tracks in it are not
+Mods/*
+!Mods/.gitkeep
 Cache/
