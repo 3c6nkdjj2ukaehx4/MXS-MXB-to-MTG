@@ -258,6 +258,9 @@ int main(int argc, char** argv)
         const Quality& quality = askQuality();
         const std::string name = safeName(source.filename().string());
         const fs::path target = mods / name;
+        std::error_code same;
+        if (fs::equivalent(source, target, same))
+            fail("that folder is inside Mods, where the result goes. Move it somewhere else and convert it from there");
         fs::create_directories(target);
         write(mods, name, bikes ? fromMxBikes(source, quality, target) : fromMxSimulator(source, quality, target));
         std::cout << "Restart the game, then pick the track under Mods.\n";

@@ -16,7 +16,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 2. Drag the track's folder onto the window and press **Enter**.
 3. Press **Enter** again for original quality.
 
-The track is now in the `Mods` folder. Restart the game if it is open.
+The result is written to the `Mods` folder for you, so don't copy tracks in there yourself. Restart the game if it is open.
 
 ## Play it
 
