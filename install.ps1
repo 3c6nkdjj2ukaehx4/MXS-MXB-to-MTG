@@ -57,6 +57,16 @@ $signatures = Join-Path $loader "UE4SS_Signatures"
 New-Item -ItemType Directory -Force $signatures | Out-Null
 Copy-Item (Join-Path $PSScriptRoot "signatures\*.lua") $signatures -Force
 
+# UE4SS's hooks into level loading and script calls are not needed, and fewer hooks mean fewer ways to
+# crash the game while a track loads.
+$settings = Join-Path $loader "UE4SS-settings.ini"
+$text = Get-Content $settings -Raw
+foreach ($hook in "HookProcessInternal", "HookProcessLocalScriptFunction", "HookInitGameState", "HookLoadMap",
+                  "HookCallFunctionByNameWithArguments", "HookBeginPlay", "HookEndPlay") {
+    $text = [regex]::Replace($text, "(?m)^($hook\s*=\s*)\d", '${1}0')
+}
+Set-Content $settings $text -Encoding ascii -NoNewline
+
 # Only this project's mod is enabled; UE4SS's sample mods (cheats, console) stay off.
 $mods = Join-Path $loader "Mods"
 foreach ($mod in Get-ChildItem (Join-Path $PSScriptRoot "mod") -Directory) {

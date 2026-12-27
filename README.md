@@ -27,9 +27,8 @@ anti-cheat. **Switch mods off before playing online** (`.\install.ps1 -Off`), or
 1. Close the game.
 2. In PowerShell, in this folder: `powershell -ExecutionPolicy Bypass -File .\install.ps1`
 3. Start Steam, then run `MotocrossTheGameSteam-Win64-Shipping.exe` from the game's `Binaries\Win64` folder.
-4. Wait a few seconds in the main menu, open the track selection, then load any track and wait until you
-   are on it for about half a minute.
-5. Quit. The report is in `Binaries\Win64\ue4ss\Mods\MTGTrackProbe\probe.txt`.
+4. Wait about 30 seconds in the main menu, then load any track.
+5. Once you are riding, press **F8**, wait a few seconds, then quit. The report is in `Binaries\Win64\ue4ss\Mods\MTGTrackProbe\probe.txt`.
 
 The mod loader is [UE4SS](https://github.com/UE4SS-RE/RE-UE4SS) (MIT licence), downloaded from its
 official release by the install script.

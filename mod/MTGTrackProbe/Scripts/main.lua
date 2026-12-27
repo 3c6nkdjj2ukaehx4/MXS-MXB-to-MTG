@@ -141,8 +141,10 @@ local function dump_tables()
                 found = found + 1
                 write("")
                 write("######## table " .. full_name(data_table) .. "  rows=" .. count)
-                dump_struct_layout("row struct", row_struct)
-                local columns = properties(row_struct)
+                local layout = try(function() return StaticFindObject("/Script/MotocrossTheGame." .. struct_name) end)
+                if not valid(layout) then layout = row_struct end
+                dump_struct_layout("row struct", layout)
+                local columns = properties(layout)
                 local rows = 0
                 pcall(function()
                     data_table:ForEachRow(function(row_name, row)
@@ -176,6 +178,12 @@ local function dump_classes()
         "/Script/MotocrossTheGame.MTGStaticDataCollectionSystem",
         "/Script/MotocrossTheGame.MTGMenuEntryAction_TrackList",
         "/Script/ProceduralMeshComponent.ProceduralMeshComponent",
+        "/Script/MotocrossTheGame.MTGTrackMapData",
+        "/Script/MotocrossTheGame.MTGTrackSplineGates",
+        "/Script/MotocrossTheGame.MTGStartingGateSlot",
+        "/Script/MotocrossTheGame.MTGTerrainSurfaceData",
+        "/Script/MotocrossTheGame.MTGGameModeRaceDefinition",
+        "/Script/MotocrossTheGame.MTGWorldSettings",
     }) do
         local class = try(function() return StaticFindObject(path) end)
         if valid(class) then dump_struct_layout("class", class) else write("not found: " .. path) end
@@ -222,24 +230,43 @@ local function dump_world()
     for _, spline in ipairs(FindAllOf("MTGTrackSpline") or {}) do
         write("  track spline " .. full_name(spline))
         for _, entry in ipairs(properties(try(function() return spline:GetClass() end))) do
+            write("    reading " .. entry.name)
             write("    " .. entry.name .. " = " .. describe(try(function() return spline[entry.name] end), entry, 1))
         end
     end
 end
 
--- Look every few seconds; the tables appear after the menu loads and a level only when one is played.
-local passes = 0
+-- The menu's tables are read once, shortly after start, and then the probe stops looking by itself:
+-- searching the game while a level is loading can crash it. A level is only examined on F8.
+local passes, finished = 0, false
 LoopInGameThreadWithDelay(5000, function()
+    if finished then return true end
     passes = passes + 1
     local ok, problem = pcall(function()
-        if passes >= 2 then
-            dump_classes()
-            dump_tables()
-            dump_world()
+        if passes >= 3 then
+            if dump_tables() > 0 or passes >= 12 then
+                dump_classes()
+                finished = true
+                write("")
+                write("menu data recorded; press F8 on a track")
+            end
         end
     end)
     if not ok then write("probe error: " .. tostring(problem)) end
-    return false
+    return finished
+end)
+
+RegisterKeyBind(Key.F8, function()
+    ExecuteInGameThread(function()
+        write("F8 pressed")
+        dumped_worlds = {}
+        local ok, problem = pcall(function()
+            dump_tables()
+            dump_world()
+        end)
+        if not ok then write("probe error: " .. tostring(problem)) end
+        write("F8 done")
+    end)
 end)
 
 write("probe started")
